@@ -6548,15 +6548,16 @@ vec3 lamps(vec3 n,vec3 rv,float gl){float a=floor((vWP.x-13.)/26.),s=0.;for(int 
   function light(S) {
     const h = S.clock.minutes / 60, el = Math.sin((h - 6.2) / 13.4 * PI) * 62 * PI / 180, az = mix(-.15, PI + .15, (h - 6.2) / 13.4), day = ss(-.06, .22, el); night = 1 - ss(-.05, .16, el);
     sd.set(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)); U.sunPosition.value.copy(sd); U.time.value = S.clock.minutes * 2; U2.time.value = U.time.value;
-    const warm = 1 - ss(.05, .5, el); if (el > -.02) { sun.position.copy(sd).multiplyScalar(110).add(sun.target.position); sun.position.y = Math.max(sun.position.y, 9); sun.color.set('#fff6ea').lerp(c1.set('#ff9a4d'), warm * .85); sun.intensity = 6.2 * day; } else { sun.position.set(-38, 90, 62); sun.color.set('#8fa9d8'); sun.intensity = 1.1 * ss(.02, .2, -el); }
-    sun.intensity *= 1 - gloom * .8; U.cloudCoverage.value = U2.cloudCoverage.value = mix(.42, .98, gloom); U.cloudDensity.value = U2.cloudDensity.value = mix(.45, .8, gloom);
-    hemi.intensity = mix(.35 + warm * .5, 1.25, night) + gloom * .22 * (1 - night); hemi.color.set('#d8dee6').lerp(c1.set('#5a78b8'), night); hemi.groundColor.set('#565246').lerp(c1.set('#1c2030'), night);
-    scene.environmentIntensity = mix(.4, .9, night); gl.toneMappingExposure = mix(.66 + warm * .42, 1.25, night) * (1 - gloom * .06); nightU.value = night; for (const k of MIRROR) M[k].envMapIntensity = MI[k] * mix(1, 1.1, night);
-    scene.fog.color.set('#b4c4d4').lerp(c1.set('#e0a47c'), warm * (1 - night) * .6 * (1 - gloom)).lerp(c2.set('#7d8790'), gloom * .8).lerp(c2.set('#0c1322'), night); scene.fog.near = mix(170, 95, gloom); scene.fog.far = mix(620, 330, gloom);
+    const warm = 1 - ss(.05, .5, el); if (el > -.02) { sun.position.copy(sd).multiplyScalar(110).add(sun.target.position); sun.position.y = Math.max(sun.position.y, 9); sun.color.set('#fff6ea').lerp(c1.set('#ff9a4d'), warm * .85 * (1 - gloom * .75)); sun.intensity = 6.2 * day; } else { sun.position.set(-38, 90, 62); sun.color.set('#8fa9d8'); sun.intensity = 1.1 * ss(.02, .2, -el); }
+    sun.intensity *= 1 - gloom * .58; U.cloudCoverage.value = U2.cloudCoverage.value = mix(.42, .98, gloom); U.cloudDensity.value = U2.cloudDensity.value = mix(.45, .8, gloom);
+    hemi.intensity = mix(.35 + warm * .5, 1.25, night) + gloom * .1 * (1 - night); hemi.color.set('#d8dee6').lerp(c1.set('#5a78b8'), night); hemi.groundColor.set('#565246').lerp(c1.set('#1c2030'), night);
+    scene.environmentIntensity = mix(.4, .9, night); gl.toneMappingExposure = mix(.66 + warm * .42, 1.25, night) * (1 + gloom * .06 + (.4 + gloom * .2) * warm * (1 - night)); nightU.value = night; for (const k of MIRROR) M[k].envMapIntensity = MI[k] * mix(1, 1.1, night);
+    scene.fog.color.set('#b4c4d4').lerp(c1.set('#e0a47c'), warm * (1 - night) * .6 * (1 - gloom)).lerp(c2.set('#7d8790'), gloom * .8).lerp(c2.set('#0c1322'), night); { const D = cam.position.distanceTo(ctl.target); scene.fog.near = Math.max(mix(170, 95, gloom), D + 25); scene.fog.far = scene.fog.near + mix(450, 260, gloom); } // tuman zapravkani emas, faqat uzoqni yopadi
     if (Math.abs(S.clock.minutes - envAt) > 24 || Math.abs(gloom - envG) > .2) { envAt = S.clock.minutes; envG = gloom; U2.sunPosition.value.copy(sd); gm.material.color.set('#8a877c').multiplyScalar(mix(.07, 1.6, day)); gm.userData.ring.color.setScalar(mix(.05, 1.5, day)); const t = pm.fromScene(envS, .02, .1, 200, { size: 256 }); scene.environment = t.texture; for (const k of MIRROR) M[k].envMap = t.texture; env?.dispose(); env = t; }
-    for (const k in M) { const u = M[k].userData.night; if (u) M[k].emissiveIntensity = mix(M[k].userData.day ?? u * .12, u, night); } M.lampF.emissiveIntensity = 5 * night; M.lampR.emissiveIntensity = .12 + .9 * night; M.led.emissiveIntensity = .25 + 1.7 * night; M.lamp.emissiveIntensity = 6 * night; M.strip2.emissiveIntensity = 1.4 * night;
-    const n = S.pumps.length; pts[0].intensity = 90 * night; pts[0].position.x = pts[0].target.position.x = mix(6, L.bayX(n - 1), n > 2 ? .28 : .5); pts[1].intensity = n > 2 ? 90 * night : 0; pts[1].position.x = pts[1].target.position.x = L.bayX(n - 1) - 4; pts[2].intensity = (S.build.shop || S.build.cafe ? 45 : 14) * night; pts[2].position.x = S.build.shop ? 11 : S.build.cafe ? 27 : 19; pts[3].intensity = S.build.wash ? 34 * night : 0;
-    beams.visible = night > .02; beams.material.opacity = (V.bloom ? .2 : .5) * night;
+    const lit = Math.max(night, warm * warm * mix(.4, .75, gloom)); // oqshomda chiroqlar ertaroq yonadi
+    for (const k in M) { const u = M[k].userData.night; if (u) M[k].emissiveIntensity = mix(M[k].userData.day ?? u * .12, u, lit); } M.lampF.emissiveIntensity = 5 * lit; M.lampR.emissiveIntensity = .12 + .9 * lit; M.led.emissiveIntensity = .25 + 1.7 * lit; M.lamp.emissiveIntensity = 6 * lit; M.strip2.emissiveIntensity = 1.4 * lit;
+    const n = S.pumps.length; pts[0].intensity = 90 * lit; pts[0].position.x = pts[0].target.position.x = mix(6, L.bayX(n - 1), n > 2 ? .28 : .5); pts[1].intensity = n > 2 ? 90 * lit : 0; pts[1].position.x = pts[1].target.position.x = L.bayX(n - 1) - 4; pts[2].intensity = (S.build.shop || S.build.cafe ? 45 : 14) * lit; pts[2].position.x = S.build.shop ? 11 : S.build.cafe ? 27 : 19; pts[3].intensity = S.build.wash ? 34 * lit : 0;
+    beams.visible = lit > .02; beams.material.opacity = (V.bloom ? .2 : .5) * lit;
   }
 
   /* --- Kamera --- */
@@ -6584,7 +6585,7 @@ vec3 lamps(vec3 n,vec3 rv,float gl){float a=floor((vWP.x-13.)/26.),s=0.;for(int 
   /* Kuchli qurilmada chiroqlar atrofida yumshoq nur (bloom). Telefonda va sekin kompyuterda o'chiq. */
   const life = makeLife(scene, { M, lookOf, wind }); gl.info.autoReset = false; let comp = null, bloom = null; V.bloom = !matchMedia('(pointer:coarse)').matches;
   function sizeAll() {
-    V.dpr = Math.min(devicePixelRatio || 1, [2, 1.4, 1][V.level], V.bloom ? Math.sqrt(3.4e6 / (V.w * V.h)) : 9); /* bloom HDR xotirasi cheklanadi */ gl.setPixelRatio(V.dpr); gl.setSize(V.w, V.h, false); life.fx.U.uS.value = V.h * V.dpr / (2 * Math.tan(cam.fov * PI / 360));
+    V.dpr = Math.min(devicePixelRatio || 1, [2, 1.7, 1.25][V.level], V.bloom ? Math.sqrt(3.4e6 / (V.w * V.h)) : 9); /* bloom HDR xotirasi cheklanadi */ gl.setPixelRatio(V.dpr); gl.setSize(V.w, V.h, false); life.fx.U.uS.value = V.h * V.dpr / (2 * Math.tan(cam.fov * PI / 360));
     if (V.bloom && !comp) { comp = new X3.EffectComposer(gl, new X3.WebGLRenderTarget(1, 1, { type: X3.HalfFloatType, samples: 4 })); comp.addPass(new X3.RenderPass(scene, cam)); comp.addPass(bloom = new X3.UnrealBloomPass(new X3.Vector2(256, 256), .2, .5, 1)); const out = new X3.OutputPass(); out.needsSwap = false; comp.addPass(out); } // needsSwap=false: ikkinchi HDR nishon umuman ajratilmaydi
     if (comp) { if (V.bloom) { comp.setPixelRatio(V.dpr); comp.setSize(V.w, V.h); } else { comp.dispose(); for (const p of comp.passes) p.dispose?.(); comp = null; } }
   }
@@ -6615,7 +6616,12 @@ vec3 lamps(vec3 n,vec3 rv,float gl){float a=floor((vWP.x-13.)/26.),s=0.;for(int 
   }
 
   /* --- Kadr --- */
-  const po = {}; let spin = 0, slow = 0, frame = 0, wait = null; gl.shadowMap.autoUpdate = false;
+  function quality(l) {
+    V.level = l; const n = l > 1 ? 1024 : 2048;
+    if (sun.shadow.mapSize.x !== n) { sun.shadow.mapSize.set(n, n); sun.shadow.map?.dispose(); sun.shadow.map = null; gl.shadowMap.needsUpdate = true; }
+    for (const m of trees) m.castShadow = l < 2; trees.tuft.visible = l < 2; sizeAll();
+  }
+  const po = {}; let spin = 0, slow = 0, calm = 0, ups = 0, frame = 0, wait = null; gl.shadowMap.autoUpdate = false;
   /* Shaderlar fonda yig'iladi: yuklanishda va sifat pasayganda o'yin qotib qolmaydi */
   const compile = (target, done) => { wait = done; gl.setRenderTarget(target); const p = gl.compileAsync(scene, cam); gl.setRenderTarget(null); Promise.race([p, new Promise(r => setTimeout(r, 8000))]).then(() => { wait = null; done(); }); }; // 8 soniyada javob bo'lmasa ham sahna chiqadi
   function render(S, alpha, dt, demo) {
@@ -6638,7 +6644,12 @@ vec3 lamps(vec3 n,vec3 rv,float gl){float a=floor((vWP.x-13.)/26.),s=0.;for(int 
     if (frame++ % (V.level + 1) === 0) gl.shadowMap.needsUpdate = true; if (!V.ready) { if (!wait) compile(V.bloom ? comp.renderTarget1 : null, () => { V.ready = true; }); return; }
     if (V.bloom) { bloom.strength = mix(.07, .24, night); bloom.threshold = mix(4, 1.1, night); comp.render(); } else gl.render(scene, cam); overlay(S, dt); // soya sekin qurilmada har 2-3 kadrda yangilanadi
     // Sekin qurilma: aniqlik va soya pasayadi. dt cho'ziladi, shuning uchun kadrlar soni emas, vaqti o'lchanadi.
-    if (dt > 0 && dt < .099) { if (dt > 1 / 38) slow += dt; else slow = Math.max(0, slow - dt * 1.5); if (slow > 2.5 && V.bloom) { slow = 0; if (!wait) compile(null, () => { V.bloom = false; sizeAll(); }); } else if (slow > 2.5 && V.level < 2) { slow = 0; V.level++; if (V.level === 1) { sun.shadow.mapSize.set(1024, 1024); sun.shadow.map?.dispose(); sun.shadow.map = null; } else { for (const m of trees) m.castShadow = false; trees.tuft.visible = false; } sizeAll(); } }
+    if (dt > 0 && dt < .099) {
+      if (dt > 1 / 30) { slow += dt; calm = 0; } else { slow = Math.max(0, slow - dt * 1.5); calm = dt < 1 / 45 ? calm + dt : Math.max(0, calm - dt * 2); }
+      if (slow > 3 && V.bloom) { slow = 0; if (!wait) compile(null, () => { V.bloom = false; sizeAll(); }); }
+      else if (slow > 3 && V.level < 2) { slow = calm = 0; quality(V.level + 1); }
+      else if (calm > 8 && V.level && ups < 3) { calm = 0; ups++; quality(V.level - 1); } // tezlik tiklansa sifat ham qaytadi; 3 martadan ortiq emas, aks holda miltillaydi
+    }
   }
   return { render, resize, fx, V, gl, scene, cam, ctl, home, place, life, keys, lookOf };
 })();
