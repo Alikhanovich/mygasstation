@@ -66,13 +66,28 @@ else {
         assert(over / pairs < .004, `ustma-ust ${(over / pairs * 100).toFixed(2)}%`);
       }
     },
+    "mashinalar ustma-ust chiqmaydi va o'zaro kutib qotib qolmaydi"() {
+      const L = 2.25, W = .86, hit = (a, b) => [a.a, a.a + Math.PI / 2, b.a, b.a + Math.PI / 2].every(t => {
+        const c = Math.cos(t), s = Math.sin(t), r = o => L * Math.abs(Math.cos(o.a - t)) + W * Math.abs(Math.sin(o.a - t));
+        return Math.abs((b.x - a.x) * c + (b.y - a.y) * s) < r(a) + r(b);
+      });
+      for (const [seed, pumps] of [[5, 6], [7, 6], [1, 1], [9, 1], [3, 3]]) {
+        const S = rich(seed); S.pumps.length = pumps;
+        while (S.phase === 'play') {
+          step(S); for (const f of FUEL_IDS) S.tanks[f].level = S.tanks[f].capacity;
+          S.cars.forEach((a, i) => { assert(a.wait < 120, `${a.state} ${a.wait.toFixed(0)} daqiqa kutdi`); for (let j = 0; j < i; j++) assert(!hit(a, S.cars[j]), `${a.state} va ${S.cars[j].state} ustma-ust`); });
+        }
+      }
+    },
     "yo'lda sababsiz probka yo'q: oldi bo'sh mashina to'xtab turmaydi, bo'sh kolonka navbatni kutdirmaydi"() {
       for (const seed of [5, 6]) {
         const S = rich(seed); S.staff.supplier = 0; const still = new Map(); let idle = 0, worst = 0, worstIdle = 0;
         while (S.phase === 'play' && S.clock.minutes < 1439) {
           step(S); let ahead = Infinity, slot = 0; const line = S.cars.filter(c => c.state === 'ENTER' || c.state === 'QUEUE');
           for (const c of line) {
-            const room = Math.min(LANE.len - slot++ * LAYOUT.SLOT, ahead - LAYOUT.SLOT) - c.s; ahead = c.s;
+            // navbatdan chiqayotgan, lekin hali yo'lda turgan mashina ham oldinda hisoblanadi
+            const out = Math.min(Infinity, ...S.cars.filter(o => (o.state === 'TO_PUMP' || o.state === 'LEAVE') && o.x < c.x && Math.hypot(o.x - c.x, o.y - c.y) < 9).map(o => c.s + Math.hypot(o.x - c.x, o.y - c.y)));
+            const room = Math.min(LANE.len - slot++ * LAYOUT.SLOT, ahead - LAYOUT.SLOT, out - LAYOUT.SLOT) - c.s; ahead = c.s;
             const t = room > 2 && c.v < .3 ? (still.get(c.id) || 0) + DT : 0; still.set(c.id, t); worst = Math.max(worst, t);
           }
           idle = line[0]?.state === 'QUEUE' && S.pumps.some(p => !p.busy && !p.downUntil) ? idle + DT : 0; worstIdle = Math.max(worstIdle, idle);

@@ -195,7 +195,7 @@ const CONFIG = {
   PRICE_STEP: 50, PRICE_MIN: .7, PRICE_MAX: 1.7, PRICE_WARN: 1.25, PRICE_ELASTICITY: 3, ATTR_MIN: .1, ATTR_MAX: 1.6,
   DISCOUNTS: [.05, .1, .15], DISCOUNT_BOOST: 1.15,
   PATIENCE_MIN: 40, FUEL_RATE_BASE: 4.5, STAFF_SPEED_BONUS: .5,
-  V_LOT: 4.4, V_ROAD: 6, ACC: 2.2, DEC: 2.8,
+  V_LOT: 5.6, V_ROAD: 6, ACC: 3.2, DEC: 2.8,
   REP_START: 70, REP_GAIN: .08, REP_LOSS_EMPTY: 1, REP_LOSS_IMPATIENT: .4, REP_DRIFT: .06, REP_MEAN: 60,
   STAFF: {
     operator: { hire: 1.5e6, salary: 7e5 },
@@ -230,7 +230,7 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
 /* ===== Maydon rejasi, metrda: x o'ngga, y yo'lga qarab ===== */
 const LAYOUT = {
-  LANE_Y: 35, PASS_Y: 38.6, ENTRY_X: 2.5, HEAD_Y: 28.5, AISLE_Y: 26, BAY_Y: 19, EAST_Y: 12.4, WEST_Y: 10,
+  LANE_Y: 35, PASS_Y: 38.6, ENTRY_X: 2.5, HEAD_Y: 30.6, AISLE_Y: 26, BAY_Y: 19, EAST_Y: 13.2, WEST_Y: 10,
   EXIT_X: -1.8, // chiqish kirishdan keyin turadi: navbat uning oldida yig'ilmaydi
   FAR: 75, SLOT: 6.2, bayX: i => 8 + i * 4.6,
   PARK_Y: 6.2, PARK: { shop: [6, 9.2, 12.4, 15.6], cafe: [23, 26.2, 29.4, 32.6] },
@@ -238,11 +238,12 @@ const LAYOUT = {
 };
 /* Burchaklari yumaloqlangan yo'l; pathAt masofa bo'yicha nuqta va yo'nalish beradi. */
 function makePath(p, r = 3.2) {
-  const x = [p[0][0]], y = [p[0][1]];
+  const x = [p[0][0]], y = [p[0][1]], arcs = [];
   for (let i = 1; i < p.length - 1; i++) {
     const [ax, ay] = p[i - 1], [bx, by] = p[i], [cx, cy] = p[i + 1];
     const la = Math.hypot(ax - bx, ay - by) || 1e-6, lc = Math.hypot(cx - bx, cy - by) || 1e-6, k = Math.min(r, la / 2, lc / 2);
     const sx = bx + (ax - bx) / la * k, sy = by + (ay - by) / la * k, ex = bx + (cx - bx) / lc * k, ey = by + (cy - by) / lc * k;
+    arcs.push(x.length);
     for (let j = 0; j <= 6; j++) {
       const t = j / 6, u = 1 - t;
       x.push(u * u * sx + 2 * u * t * bx + t * t * ex); y.push(u * u * sy + 2 * u * t * by + t * t * ey);
@@ -251,7 +252,7 @@ function makePath(p, r = 3.2) {
   x.push(p.at(-1)[0]); y.push(p.at(-1)[1]);
   const d = [0];
   for (let i = 1; i < x.length; i++) d.push(d[i - 1] + Math.hypot(x[i] - x[i - 1], y[i] - y[i - 1]));
-  return { x, y, d, len: d.at(-1) };
+  return { x, y, d, len: d.at(-1), turns: arcs.map(i => [d[i] - 1.6, d[i + 6] + 1.6]) }; // turns: burilish boshi va oxiri
 }
 function pathPoint(P, s, o) {
   let i = 1; const n = P.d.length - 1;
@@ -267,7 +268,7 @@ function pathAt(P, s, o) {
   o.x = (_a.x + _b.x) / 2; o.y = (_a.y + _b.y) / 2; o.a = Math.atan2(_b.y - _a.y, _b.x - _a.x);
   return o;
 }
-const LANE = makePath([[LAYOUT.FAR, LAYOUT.LANE_Y], [LAYOUT.ENTRY_X, LAYOUT.LANE_Y], [LAYOUT.ENTRY_X, LAYOUT.HEAD_Y]], 4);
+const LANE = makePath([[LAYOUT.FAR, LAYOUT.LANE_Y], [LAYOUT.ENTRY_X, LAYOUT.LANE_Y], [LAYOUT.ENTRY_X, LAYOUT.HEAD_Y]]); LANE.turns = [];
 
 /* ===== GameState ===== */
 const GameState = {
@@ -516,27 +517,29 @@ const Simulation = {
     const want = CONFIG.DEMAND_MIN + (CONFIG.DEMAND_MAX - CONFIG.DEMAND_MIN) * this.rnd(S);
     let last = LAYOUT.SLOT, n = 0; for (const c of S.cars) if (this.inLane(c)) { last = c.s; n++; }
     if (n >= CONFIG.MAX_QUEUE) { S.stats.lost++; return; } // navbat uzun: to'xtamay o'tib ketdi
-    const s = Math.min(0, last - LAYOUT.SLOT), c = { id: S.nextCarId++, state: 'ENTER', path: LANE, s, prevS: s, v: 0, t: 0, wait: 0, rev: false, spot: -1, pumpId: -1, fuel, want, served: 0, price: 0, patience: CONFIG.PATIENCE_MIN, angry: false };
+    const s = Math.min(0, last - LAYOUT.SLOT), c = { id: S.nextCarId++, state: 'ENTER', path: LANE, s, prevS: s, v: 0, t: 0, wait: 0, rev: false, spot: -1, pumpId: -1, claim: s, hold: 0, fuel, want, served: 0, price: 0, patience: CONFIG.PATIENCE_MIN, angry: false };
     pathAt(LANE, s, c); S.cars.push(c);
   },
   freePump(S, c) { const p = S.pumps[c.pumpId]; if (p && p.carId === c.id) { p.busy = false; p.carId = 0; } },
-  setPath(c, state, pts, rev = false) { c.path = makePath(pts); c.state = state; c.s = c.prevS = c.t = c.wait = 0; c.rev = rev; },
+  setPath(c, state, pts, rev = false) { c.path = makePath(pts); c.state = state; c.s = c.prevS = c.t = c.wait = c.claim = c.hold = 0; c.rev = rev;
+    if (pts[0][1] === LAYOUT.BAY_Y) c.path.turns[0][0] = -1; // kolonkadan yo'lakka to'liq chiqa olsagina qo'zg'aladi
+  },
   toPump(S, c, p) {
     p.busy = true; p.carId = c.id; c.pumpId = p.id;
-    const L = LAYOUT, bx = L.bayX(p.id), pts = [[c.x, c.y]];
-    if (c.y > L.LANE_Y - 3) pts.push([L.ENTRY_X, L.LANE_Y]);
-    pts.push([L.ENTRY_X, L.AISLE_Y], [bx, L.AISLE_Y], [bx, L.BAY_Y]);
-    this.setPath(c, 'TO_PUMP', pts);
+    const L = LAYOUT, bx = L.bayX(p.id);
+    this.onward(c, 'TO_PUMP', [[L.ENTRY_X, L.AISLE_Y], [bx, L.AISLE_Y], [bx, L.BAY_Y]]);
   },
+  /* Navbat yo'lining davomi: boshi bir xil, shuning uchun mashina sakramaydi va band qilgan joyi saqlanadi */
+  onward(c, state, pts) { const L = LAYOUT, s = c.s, k = c.claim; this.setPath(c, state, [[L.FAR, L.LANE_Y], [L.ENTRY_X, L.LANE_Y], ...pts]); c.s = c.prevS = s; c.claim = k; c.path.turns = c.path.turns.slice(state === 'LEAVE' ? 1 : 3); }, // kirishda yo'llar kesishmaydi: ergashib yuriladi
   toRoad: () => [[LAYOUT.EXIT_X, LAYOUT.WEST_Y], [LAYOUT.EXIT_X, LAYOUT.LANE_Y], [-LAYOUT.FAR, LAYOUT.LANE_Y]],
   exitPump(S, c, state) {
     const L = LAYOUT, bx = L.bayX(c.pumpId);
-    this.freePump(S, c);
     this.setPath(c, state, [[bx, L.BAY_Y], [bx, L.WEST_Y], ...this.toRoad()]);
   },
   exitLane(c) {
     const L = LAYOUT;
-    this.setPath(c, 'LEAVE', c.y > L.LANE_Y - 3 ? [[c.x, c.y], [c.x - 7, L.PASS_Y], [-L.FAR, L.PASS_Y]] : [[c.x, c.y], [L.EXIT_X, c.y], [L.EXIT_X, L.LANE_Y], [-L.FAR, L.LANE_Y]]);
+    if (c.s > L.FAR - L.ENTRY_X - 7) this.onward(c, 'LEAVE', [[L.ENTRY_X, L.AISLE_Y], [L.EXIT_X, L.AISLE_Y], [L.EXIT_X, L.LANE_Y], [-L.FAR, L.LANE_Y]]);
+    else this.setPath(c, 'LEAVE', [[c.x, c.y], [c.x - 3.2, c.y], [c.x - 10, L.PASS_Y], [-L.FAR, L.PASS_Y]]);
   },
   /* Yoqilg'idan keyin mijoz avtoyuvish, kafe yoki do'konga kiradi, joy bo'lmasa ketadi. */
   afterFuel(S, c) {
@@ -544,11 +547,11 @@ const Simulation = {
     for (const b of ['wash', 'cafe', 'shop']) { u -= this.share(S, b); if (u < 0) { to = b; break; } }
     if (to === 'wash') {
       const n = S.cars.filter(o => o.to === 'wash' && (o.state === 'TO_WASH' || o.state === 'WASH_Q')).length;
-      if (n < L.WASH_QUEUE) { this.freePump(S, c); c.to = to; this.setPath(c, 'TO_WASH', [[bx, L.BAY_Y], [bx, L.WEST_Y], [-1, L.WEST_Y], [-1, -1.5], [L.WASH_X[0], -1.5], [L.WASH_X[0], L.WASH_HEAD]]); return; }
+      if (n < L.WASH_QUEUE) { c.to = to; this.setPath(c, 'TO_WASH', [[bx, L.BAY_Y], [bx, L.WEST_Y], [-1, L.WEST_Y], [-1, -1.5], [L.WASH_X[0], -1.5], [L.WASH_X[0], L.WASH_HEAD]]); return; }
     } else if (to) {
       const spots = L.PARK[to], i = spots.findIndex((_, i) => !S.cars.some(o => o.to === to && o.spot === i));
       if (i >= 0) {
-        const px = spots[i], ly = px > bx ? L.EAST_Y : L.WEST_Y; this.freePump(S, c); c.to = to; c.spot = i;
+        const px = spots[i], ly = px > bx ? L.EAST_Y : L.WEST_Y; c.to = to; c.spot = i;
         this.setPath(c, 'TO_PARK', Math.abs(px - bx) < 3.5 ? [[bx, L.BAY_Y], [bx, L.EAST_Y], [px, L.WEST_Y - .6], [px, L.PARK_Y]] : [[bx, L.BAY_Y], [bx, ly], [px, ly], [px, L.PARK_Y]]); return;
       }
     }
@@ -559,31 +562,51 @@ const Simulation = {
     S.balance += money; S.stats[b] += money; S.stats['n' + b]++; if (b === 'cafe') this.addRep(S, .1);
     this.emit('pay', c, money); Economy.addXP(S, 1); Quests.check(S); Goals.check(S);
   },
-  /* Oldindagi mashina: v = bir yo'nalishdagisining tezligi (to'xtamay ergashiladi), cross = yo'li kesishadi (kutiladi, uzoq kutilsa o'tib ketadi). Ikkalasi bir-birini to'ssa, oldin kelgani yuradi. */
-  see: { v: Infinity, cross: false },
-  blocked(S, c) {
-    const see = this.see; see.v = Infinity; see.cross = false; if (c.rev) return see; // orqaga chiqayotganga boshqalar yo'l beradi
-    const ax = Math.cos(c.a), ay = Math.sin(c.a);
+  /* Har mashina oldidagi yo'lini (s dan claim gacha) band qiladi va faqat band qilgan joyida yuradi.
+     Boshqaning joyi bilan kesishsa band qila olmaydi va kutadi, shuning uchun ustma-ust chiqish mumkin emas. */
+  hit(a, b) { // ikki to'g'ri burchakli kuzov kesishadimi (zaxira oraliq bilan)
+    const dx = b.x - a.x, dy = b.y - a.y; if (dx * dx + dy * dy > 31.8) return false;
+    const L = 2.55, W = .95, ax = Math.cos(a.a), ay = Math.sin(a.a), bx = Math.cos(b.a), by = Math.sin(b.a), c = Math.abs(ax * bx + ay * by), n = Math.abs(ax * by - ay * bx), l = L + L * c + W * n, w = W + L * n + W * c;
+    return Math.abs(dx * ax + dy * ay) < l && Math.abs(dy * ax - dx * ay) < w && Math.abs(dx * bx + dy * by) < l && Math.abs(dy * bx - dx * by) < w;
+  },
+  inside(c, o) { // c allaqachon o chiqadigan joyda turibdimi: unda ushlab turilmaydi, tezroq o'tib ketsin
+    const p = pathAt(c.path, c.claim || c.s, {}), q = {}; for (let s = o.s; s < o.need; s += .6) if (this.hit(p, pathAt(o.path, s, q)) || this.hit(c, q)) return true; return false;
+  },
+  free(S, c, path, from, to) {
+    const first = path === c.path ? this.lead : null, p = {}, q = {}, lane = this.inLane(c), n = Math.max(1, Math.ceil((to - from) / .6)), far = to - from + 5.7;
+    pathAt(path, from, p);
     for (const o of S.cars) {
       // to'xtab turganlar yo'lda emas: ularning joyi alohida band qilingan
-      if (o === c || o.state === 'PARKED' || o.state === 'FUELING' || o.state === 'WASHING' || (this.inLane(o) && this.inLane(c))) continue;
-      const dx = o.x - c.x, dy = o.y - c.y; if (dx * dx + dy * dy > 50) continue;
-      const f = dx * ax + dy * ay; if (f < 0 || f === 0 && c.id < o.id || f > 6.4 || Math.abs(dy * ax - dx * ay) > 2) continue;
-      if (o.rev) { see.v = 0; continue; }
-      const ox = Math.cos(o.a), oy = Math.sin(o.a), bf = -(dx * ox + dy * oy);
-      if (bf >= 0 && bf < 6.4 && Math.abs(dx * oy - dy * ox) < 2 && c.id < o.id) continue; // ikkalasi bir-birini ko'ryapti
-      if (ox * ax + oy * ay > .8) see.v = Math.min(see.v, f > 5.6 ? o.v : 0); else see.cross = true;
+      if (o === c || o.state === 'PARKED' || o.state === 'FUELING' || o.state === 'WASHING' || lane && this.inLane(o)) continue;
+      const real = Math.max(o.s, o.claim), end = o === first && !this.inside(c, o) ? Math.max(real, Math.min(o.path.len, o.need || 0)) : real, m = Math.ceil((end - o.s) / .6), r = far + end - o.s; if ((o.x - p.x) ** 2 + (o.y - p.y) ** 2 > r * r) continue;
+      for (let j = 0; j <= m; j++) {
+        pathAt(o.path, m ? o.s + (end - o.s) * j / m : o.s, q);
+        for (let i = 1; i <= n; i++) if (this.hit(pathAt(path, from + (to - from) * i / n, p), q)) return false;
+      }
     }
-    return see;
+    return true;
+  },
+  /* Eng ko'p kutgan mashinaga navbat: u chiqadigan joyga boshqalar yangidan kirmaydi. Vaqti cheklangan, aks holda o'zaro kutib qolish mumkin. */
+  lead: null,
+  first(S) { let w = null; for (const o of S.cars) if (o.wait > 3 && o.wait % 14 < 9 && !this.inLane(o) && o.state !== 'TO_PUMP' && (!w || o.wait > w.wait)) w = o; return w; },
+  /* Tormoz yo'liga yetadigan joyni band qiladi. Burilish bo'linmaydi: chorrahada yarim yo'lda to'xtab, boshqani to'smaydi. */
+  reach(S, c, end) { // 150 daqiqa kutgan mashina baribir o'tadi: o'yin hech qachon qotib qolmasin
+    const P = c.path, need = Math.min(end, c.s + 4.6); c.claim = Math.max(c.claim, c.s); if (c.hold > 0) { c.hold--; return c.claim; }
+    while (c.claim < need - 1e-6) {
+      let to = Math.min(end, c.claim + .5); for (const t of P.turns || []) if (to > t[0] && c.claim < t[1]) to = Math.max(to, Math.min(end, t[1]));
+      if (c.wait < 150 && !this.free(S, c, P, c.claim, to)) { c.need = to; c.hold = 6; break; } c.claim = to;
+    }
+    return c.claim;
   },
   /* Yo'l bo'ylab yurish; stop = oxirida to'xtaydi. Yetib kelsa true. */
   drive(S, c, dt, stop) {
-    const C = CONFIG, left = c.path.len - c.s, vmax = !stop && c.y > 33 ? C.V_ROAD : C.V_LOT;
-    let v = stop ? Math.min(vmax, Math.sqrt(2 * C.DEC * Math.max(0, left)) + .05) : vmax;
-    const b = this.blocked(S, c); if (b.v < Infinity) v = Math.min(v, b.v); else if (c.wait >= 6) c.wait = c.wait > 9 ? 0 : c.wait + dt; else if (b.cross) { v = 0; c.wait += dt; }
+    const C = CONFIG, len = c.path.len, to = this.reach(S, c, len), vmax = !stop && c.y > 33 ? C.V_ROAD : C.V_LOT;
+    const v = stop || to < len ? Math.min(vmax, Math.sqrt(2 * C.DEC * Math.max(0, to - c.s)) + (to < len ? 0 : .05)) : vmax;
     c.v = v < c.v ? Math.max(v, c.v - C.DEC * 3 * dt) : Math.min(v, c.v + C.ACC * dt);
-    c.s = Math.min(c.path.len, c.s + c.v * dt); pathAt(c.path, c.s, c); if (c.rev) c.a += Math.PI;
-    return c.path.len - c.s < .05;
+    if (c.pumpId >= 0 && c.state !== 'TO_PUMP' && c.claim > c.s) { this.freePump(S, c); c.pumpId = -1; } // qo'zg'aldi: kolonka bo'sh
+    c.s = Math.min(to, c.s + c.v * dt); pathAt(c.path, c.s, c); if (c.rev) c.a += Math.PI;
+    if (to < len && c.v < .05) c.wait += dt; else c.wait = 0;
+    return len - c.s < .05;
   },
   update(S, dt) {
     if (S.phase !== 'play' || S.pending) return;
@@ -603,6 +626,7 @@ const Simulation = {
       if (k.minutes >= C.DAY_END_MIN) this.emit('close');
     }
     const closed = k.minutes >= C.DAY_END_MIN;
+    this.lead = this.first(S);
     let slot = 0, ahead = Infinity, canServe = !closed, busy = false;
     for (let i = 0; i < S.cars.length; i++) {
       const c = S.cars[i]; c.prevS = c.s;
@@ -616,7 +640,7 @@ const Simulation = {
             if (c.patience <= 0) { c.angry = true; S.stats.lost++; this.addRep(S, -C.REP_LOSS_IMPATIENT); this.emit('angry', c); this.exitLane(c); break; }
           }
           canServe = false; // FIFO: oldinda turgan mashina xizmatsiz qolsa, keyingisi ham kutadi
-          const left = Math.min(LANE.len - slot * L.SLOT, ahead - L.SLOT * .95) - c.s;
+          const left = this.reach(S, c, Math.min(LANE.len - slot * L.SLOT, ahead - L.SLOT * .95)) - c.s;
           const v = Math.min(c.s < L.FAR - 45 ? C.V_ROAD : C.V_LOT, Math.sqrt(2 * C.DEC * Math.max(0, left)));
           c.v = Math.min(v, c.v + C.ACC * dt); c.s += c.v * dt; pathAt(LANE, c.s, c);
           if (c.state === 'ENTER' && left < .4) c.state = 'QUEUE';
@@ -633,8 +657,10 @@ const Simulation = {
           break;
         }
         case 'TO_PARK': if (this.drive(S, c, dt, true)) { c.state = 'PARKED'; c.v = 0; c.t = 0; } break;
-        case 'PARKED': if ((c.t += dt) >= C.BUILD[c.to].stay && !S.cars.some(o => o !== c && o.y > 9 && o.y < 15.5 && o.x > c.x - 3 && o.x < c.x + 12)) { // orqaga chiqish uchun yo'l bo'sh bo'lsin
-          this.sale(S, c); const x = L.PARK[c.to][c.spot]; this.setPath(c, 'BACKING', [[x, L.PARK_Y], [x, L.WEST_Y], [x + 4.5, L.WEST_Y]], true);
+        case 'PARKED': if ((c.t += dt) >= C.BUILD[c.to].stay) {
+          const x = L.PARK[c.to][c.spot], pts = [[x, L.PARK_Y], [x, L.WEST_Y], [x + 4.5, L.WEST_Y]], P = makePath(pts);
+          if (!this.free(S, c, P, 0, P.len)) break; // orqaga chiqish uchun butun yo'l bo'sh bo'lsin
+          this.sale(S, c); this.setPath(c, 'BACKING', pts, true); c.claim = c.path.len;
         } break;
         case 'BACKING': if (this.drive(S, c, dt, true)) { c.to = null; c.spot = -1; c.v = 0; this.setPath(c, 'LEAVING', [[c.path.x.at(-1), L.WEST_Y], ...this.toRoad()]); } break;
         case 'TO_WASH': if (this.drive(S, c, dt, true)) { c.state = 'WASH_Q'; c.v = 0; } break;
