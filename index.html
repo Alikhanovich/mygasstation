@@ -5822,7 +5822,7 @@ const Tex = {
 
 /* Bir xil materialli bo'laklarni bitta geometriyaga yig'adi */
 class Kit {
-  constructor() { this.parts = {}; }
+  constructor(seg = 2) { this.parts = {}; this.seg = seg; }
   add(mat, geo, x = 0, y = 0, z = 0, ry = 0, rx = 0, rz = 0) {
     let g = geo.index ? geo.toNonIndexed() : geo; g.applyMatrix4(new X3.Matrix4().compose(new X3.Vector3(x, y, z), new X3.Quaternion().setFromEuler(new X3.Euler(rx, ry, rz, 'YXZ')), new X3.Vector3(1, 1, 1)));
     for (const k in g.attributes) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k); g.clearGroups();
@@ -5830,7 +5830,7 @@ class Kit {
   }
   /* Quti: x,z markaz, y pastki qirra; UV metrda */
   box(mat, w, h, d, x, y, z, ry = 0, r = 0) {
-    const g = r ? new X3.RoundedBoxGeometry(w, h, d, 2, r) : new X3.BoxGeometry(w, h, d);
+    const g = r && this.seg ? new X3.RoundedBoxGeometry(w, h, d, this.seg, r) : new X3.BoxGeometry(w, h, d);
     if (!r) { const u = g.attributes.uv, n = g.attributes.normal; for (let i = 0; i < u.count; i++) { const nx = Math.abs(n.getX(i)), ny = Math.abs(n.getY(i)); u.setXY(i, u.getX(i) * (nx > .5 ? d : w), u.getY(i) * (ny > .5 ? d : h)); } }
     return this.add(mat, g, x, y + h / 2, z, ry);
   }
@@ -5854,70 +5854,193 @@ class Kit {
   }
 }
 
-/* ===== Avtomobil: kuzov kesimlardan tortiladi (loft), salon qiya devorli qobiq ===== */
+/* ===== Avtomobil: silliq kuzov sirti, undan oyna, fara, panjara, eshik choki va g'ildirak arkasi aniq chiziq bo'yicha kesib olinadi =====
+   Old tomoni +x. top/bot: kapot-bagaj va ostki chiziq [x, y]; F/R: old va orqa yuzning ichga chekinishi, W: yon devor kengligi, [t, qiymat], t = 0 pastda, 1 tepada.
+   gh: salon (asosi x0..x1, tomi t0..t1). Fara, panjara nuqtalari [a, y]: a = markazdan burchakni aylanib o'tgan masofa. */
 const CARS = {
-  sedan: { key: [[2.25, .64, .3, .54, .58], [2.17, .75, .22, .63, .67], [1.95, .82, .19, .69, .76], [1.4, .87, .18, .77, .86], [.85, .885, .18, .84, .94], [0, .89, .18, .88, .95], [-1, .885, .18, .9, .97], [-1.6, .87, .19, .92, 1], [-2.08, .82, .24, .9, .97], [-2.22, .72, .34, .78, .84]], gh: { x0: 1.02, x1: -1.72, w0: .8, y0: .88, t0: .12, t1: -1.02, w1: .6, y1: 1.4 }, ax: [1.38, -1.3], r: .315 },
-  hatch: { key: [[1.8, .6, .3, .6, .64], [1.73, .71, .23, .7, .74], [1.5, .77, .2, .78, .84], [1.05, .8, .19, .85, .95], [.7, .81, .19, .89, 1], [-.2, .815, .19, .92, 1], [-1.1, .81, .2, .95, 1.02], [-1.6, .78, .24, .95, 1.02], [-1.76, .7, .36, .86, .92]], gh: { x0: .98, x1: -1.7, w0: .74, y0: .92, t0: .2, t1: -1.28, w1: .58, y1: 1.47 }, ax: [1.16, -1.18], r: .29 },
-  suv: { key: [[2.3, .7, .38, .74, .78], [2.22, .81, .28, .86, .9], [2, .88, .25, .93, 1], [1.4, .925, .24, .99, 1.09], [.95, .935, .24, 1.02, 1.12], [0, .94, .24, 1.04, 1.12], [-1.2, .935, .25, 1.06, 1.13], [-2, .9, .3, 1.06, 1.13], [-2.2, .82, .42, .96, 1.02]], gh: { x0: 1.1, x1: -2.12, w0: .86, y0: 1.04, t0: .32, t1: -1.72, w1: .68, y1: 1.64 }, ax: [1.42, -1.36], r: .365 },
-  van: { key: [[1.72, .6, .34, .86, .9], [1.66, .69, .28, .95, .99], [1.45, .73, .24, .99, 1.05], [.8, .745, .22, 1.02, 1.08], [-.4, .75, .22, 1.02, 1.08], [-1.5, .745, .24, 1.02, 1.08], [-1.7, .7, .32, .98, 1.03]], gh: { x0: 1.6, x1: -1.68, w0: .71, y0: 1.02, t0: 1.0, t1: -1.56, w1: .63, y1: 1.8 }, ax: [1.0, -1.02], r: .28 },
+  sedan: { xf: 2.26, xr: -2.24, w: .875, r: .325, ax: [1.4, -1.27], nf: 4.2, nr: 5, crown: .05,
+    top: [[2.26, .72], [2.16, .79], [2, .832], [1.6, .885], [1.1, .925], [.8, .938], [0, .948], [-1.2, .972], [-1.75, 1.01], [-2.1, 1.02], [-2.24, .97]], bot: [[2.26, .24], [1.9, .19], [0, .2], [-1.8, .22], [-2.24, .3]],
+    F: [[0, .12], [.1, .04], [.3, 0], [.5, .01], [.72, .035], [.9, .075], [1, .13]], R: [[0, .1], [.12, .03], [.4, 0], [.52, .03], [.8, .05], [1, .08]],
+    gh: { x0: 1.06, x1: -1.76, t0: .2, t1: -.98, w0: .775, w1: .575, y0: .93, y1: 1.4, crown: .075, nf: 5, nr: 5, a: .2, c: .3 }, posts: [-.27, -1.17], doors: [[.83, -.27], [-.27, -1.24]],
+    head: [[.5, .665], [.55, .74], [1.02, .815], [1.38, .84], [1.3, .775], [.86, .655]], proj: [[.7, .705], [.9, .74]], grille: [[0, .6], [.4, .6], [.48, .735], [0, .735]], intake: [[0, .27], [.5, .27], [.42, .44], [0, .44]], fog: [.72, .39], slats: 2,
+    tail: [[.42, .77], [.42, .9], [.98, .955], [1.2, .93], [1.02, .77]], bar: .82, trunk: .6, plateR: .8, seat: [-.02, .5] },
+  hatch: { xf: 1.83, xr: -1.78, w: .805, r: .3, ax: [1.17, -1.2], nf: 4, nr: 5, crown: .06,
+    top: [[1.83, .7], [1.74, .775], [1.58, .83], [1.25, .905], [.95, .955], [.6, .975], [-.4, 1], [-1.3, 1.045], [-1.78, 1.05]], bot: [[1.83, .25], [1.5, .2], [0, .21], [-1.4, .23], [-1.78, .32]],
+    F: [[0, .1], [.1, .035], [.3, 0], [.55, .01], [.75, .04], [.9, .08], [1, .13]], R: [[0, .08], [.12, .02], [.35, 0], [.5, .04], [.8, .06], [1, .08]],
+    gh: { x0: 1.1, x1: -1.7, t0: .28, t1: -1.36, w0: .715, w1: .56, y0: .965, y1: 1.47, crown: .07, nf: 4.6, nr: 5, a: .19, c: .22 }, posts: [-.2, -1.0], doors: [[.76, -.2], [-.2, -1.06]],
+    head: [[.42, .65], [.5, .74], [.94, .86], [1.2, .9], [1.14, .8], [.76, .64]], proj: [[.64, .705], [.83, .76]], grille: [[0, .43], [.36, .43], [.45, .6], [0, .6]], intake: [[0, .28], [.44, .28], [.4, .37], [0, .37]], fog: [.64, .4], slats: 4,
+    tail: [[.66, .8], [.62, 1], [.92, 1.03], [1.02, .96], [.94, .78]], trunk: .62, plateR: .74, seat: [.02, .53], spoiler: 1 },
+  suv: { xf: 2.2, xr: -2.18, w: .915, r: .365, ax: [1.36, -1.3], nf: 5, nr: 6, crown: .05, clad: .06,
+    top: [[2.2, .94], [2.1, 1.015], [1.95, 1.045], [1.5, 1.075], [1.1, 1.095], [.7, 1.1], [-.4, 1.105], [-1.4, 1.13], [-2.18, 1.14]], bot: [[2.2, .33], [1.85, .27], [0, .27], [-1.8, .29], [-2.18, .38]],
+    F: [[0, .13], [.12, .04], [.3, 0], [.6, .005], [.8, .03], [.92, .06], [1, .11]], R: [[0, .1], [.14, .02], [.35, 0], [.48, .035], [.8, .05], [1, .07]],
+    gh: { x0: 1.14, x1: -2.1, t0: .38, t1: -1.78, w0: .825, w1: .655, y0: 1.09, y1: 1.6, crown: .06, nf: 5.4, nr: 6, a: .19, c: .22 }, posts: [-.22, -1.22], doors: [[.84, -.22], [-.22, -1.25]],
+    head: [[.52, .86], [.54, .945], [1.0, 1.0], [1.3, 1.01], [1.24, .94], [.92, .86]], proj: [[.7, .908], [.9, .927]], grille: [[0, .64], [.4, .64], [.5, .9], [0, .9]], intake: [[0, .37], [.56, .37], [.5, .52], [0, .52]], fog: [.76, .56], slats: 5,
+    tail: [[.56, .86], [.54, 1.0], [1.05, 1.08], [1.3, 1.06], [1.02, .88]], bar: .95, trunk: .7, plateR: .74, seat: [.0, .66], spoiler: 1, rails: 1 },
+  van: { xf: 1.74, xr: -1.72, w: .745, r: .28, ax: [1.0, -1.04], nf: 5, nr: 8, crown: .03,
+    top: [[1.74, .93], [1.66, .98], [1.5, 1.0], [.8, 1.02], [-1.72, 1.03]], bot: [[1.74, .3], [1.5, .24], [0, .24], [-1.72, .32]],
+    F: [[0, .06], [.1, .015], [.3, 0], [.5, .015], [.8, .06], [1, .11]], R: [[0, .05], [.1, .01], [.3, 0], [.4, .02], [1, .03]],
+    gh: { x0: 1.62, x1: -1.7, t0: 1.02, t1: -1.6, w0: .69, w1: .62, y0: 1.0, y1: 1.76, crown: .07, nf: 5, nr: 8, a: .17, c: .14 }, posts: [.38, -.68], doors: [[1.24, .38], [.38, -.68]],
+    head: [[.36, .63], [.36, .78], [.62, .8], [.8, .79], [.78, .66], [.6, .63]], proj: [[.5, .71], [.66, .72]], grille: [[0, .665], [.27, .665], [.27, .745], [0, .745]], intake: [[0, .35], [.46, .35], [.42, .45], [0, .45]], fog: [.6, .42], slats: 0,
+    tail: [[.6, .62], [.6, .9], [.78, .9], [.8, .62]], trunk: .57, plateR: .56, seat: [.62, .68] },
 };
-function carGeo(P) {
-  const pos = [], idx = { paint: [], glass: [], dark: [], lampF: [], lampR: [] }, v = (x, y, z) => pos.push(x, y, z) / 3 - 1;
-  const tri = (m, a, b, c) => idx[m].push(a, b, c), quad = (m, a, b, c, d) => { tri(m, a, b, c); tri(m, a, c, d); };
-  // kuzov
-  const K = P.key, st = [], cr = (a, b, c, d, t) => .5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
-  for (let i = 0; i < K.length - 1; i++) for (let j = 0; j < 5; j++) st.push(K[0].map((_, k) => cr(K[Math.max(0, i - 1)][k], K[i][k], K[i + 1][k], K[Math.min(K.length - 1, i + 2)][k], j / 5)));
-  st.push(K.at(-1));
-  const half = ([, w, b, s, t]) => { const h = s - b; return [[0, b], [.8 * w, b], [.94 * w, b + .05], [.985 * w, b + .13], [w, b + .4 * h], [w * .998, b + .62 * h], [w * .985, b + .82 * h], [w * .95, s], [w * .88, s + .35 * (t - s)], [w * .62, s + .8 * (t - s)], [w * .3, t], [0, t + .006]]; };
-  const M = 22, rows = st.map(q => { const h = half(q); return [...h.map(p => v(q[0], p[1], p[0])), ...h.slice(1, -1).reverse().map(p => v(q[0], p[1], -p[0]))]; });
-  const xf = K[0][0], xr = K.at(-1)[0];
-  for (let i = 0; i < rows.length - 1; i++) for (let j = 0; j < M; j++) {
-    const k = Math.min(j, M - 1 - j), x = (st[i][0] + st[i + 1][0]) / 2;
-    const m = k < 3 ? 'dark' : k >= 5 && k <= 7 && x > xf - .36 && x < xf - .03 ? 'lampF' : k >= 5 && k <= 7 && x < xr + .3 ? 'lampR' : 'paint';
-    quad(m, rows[i][j], rows[i][(j + 1) % M], rows[i + 1][(j + 1) % M], rows[i + 1][j]);
-  }
-  for (const [row, q, f] of [[rows[0], K[0], 1], [rows.at(-1), K.at(-1), 0]]) { const c = v(q[0] + (f ? .03 : -.03), (q[2] + q[4]) / 2, 0); for (let j = 0; j < M; j++) f ? tri('paint', c, row[(j + 1) % M], row[j]) : tri('paint', c, row[j], row[(j + 1) % M]); }
-  // salon
-  const G = P.gh, van = P === CARS.van, side = van ? [0, .3, .34, .64, .68, .95, 1] : [0, .26, .45, .5, .75, .92, 1], stag = van ? ['glass', 'dark', 'glass', 'dark', 'glass', 'paint'] : ['glass', 'glass', 'dark', 'glass', 'glass', 'paint'];
-  const ringAt = (a, b, w, y, r) => { // old, burchak, o'ng yon, burchak, orqa, burchak, chap yon, burchak
-    const p = [], t = [], bow = .07; const arc = (cx, cz, a0) => { for (let i = 1; i < 4; i++) { const q = a0 + i / 4 * PI / 2; p.push([cx + Math.cos(q) * r, cz + Math.sin(q) * r]); t.push('paint'); } };
-    for (let i = 0; i <= 4; i++) { const z = mix(-w + r, w - r, i / 4); p.push([a + bow * (1 - (z / w) ** 2), z]); t.push(i < 4 ? 'glass' : 'paint'); } arc(a - r, w - r, 0);
-    // yon tomonlar old->orqa
-    const L = (i) => mix(a - r, b + r, side[i]); p.length -= 3; t.length -= 3; for (let i = 1; i < 4; i++) { const q = PI / 2 * i / 4; p.push([a - r + Math.cos(q) * r, w - r + Math.sin(q) * r]); t.push('paint'); }
-    side.forEach((_, i) => { p.push([L(i), w]); t.push(i < 6 ? stag[i] : 'paint'); }); for (let i = 1; i < 4; i++) { const q = PI / 2 * (1 + i / 4); p.push([b + r + Math.cos(q) * r, w - r + Math.sin(q) * r]); t.push('paint'); }
-    for (let i = 0; i <= 4; i++) { p.push([b - .04 * (1 - (mix(1, -1, i / 4)) ** 2), mix(w - r, -w + r, i / 4)]); t.push(i < 4 ? 'glass' : 'paint'); } for (let i = 1; i < 4; i++) { const q = PI + PI / 2 * i / 4; p.push([b + r + Math.cos(q) * r, -w + r + Math.sin(q) * r]); t.push('paint'); }
-    for (let i = 6; i >= 0; i--) { p.push([L(i), -w]); t.push(i > 0 ? stag[i - 1] : 'paint'); } for (let i = 1; i < 4; i++) { const q = PI * 1.5 + PI / 2 * i / 4; p.push([a - r + Math.cos(q) * r, -w + r + Math.sin(q) * r]); t.push('paint'); }
-    return { p: p.map(c => v(c[0], y, c[1])), t };
+/* Monoton silliq egri chiziq [[x, y], ...] */
+const curve = pts => {
+  const P = [...pts].sort((a, b) => a[0] - b[0]), n = P.length, d = P.slice(1).map((p, i) => (p[1] - P[i][1]) / (p[0] - P[i][0])), m = P.map((_, i) => !i ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]));
+  return x => { if (x <= P[0][0]) return P[0][1]; if (x >= P[n - 1][0]) return P[n - 1][1]; let i = 0; while (x > P[i + 1][0]) i++; const h = P[i + 1][0] - P[i][0], t = (x - P[i][0]) / h, u = 1 - t; return P[i][1] * u * u * (1 + 2 * t) + m[i] * h * t * u * u + P[i + 1][1] * t * t * (3 - 2 * t) - m[i + 1] * h * t * t * u; };
+};
+const smax = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.max(a, b) + h * h * k / 4; };
+/* Burchagi yumaloq qavariq ko'pburchakkacha masofa: ichi manfiy */
+const polyF = (pts, k = .03) => {
+  let A = 0; const n = pts.length; pts.forEach((p, i) => { const q = pts[(i + 1) % n]; A += p[0] * q[1] - q[0] * p[1]; }); const s = A > 0 ? 1 : -1;
+  const E = pts.map((p, i) => { const q = pts[(i + 1) % n], dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy) * s; return [dy / l, -dx / l, (p[0] * dy - p[1] * dx) / l]; });
+  return (a, b) => { let d = -9; for (const e of E) d = smax(d, e[0] * a + e[1] * b - e[2], k); return d; };
+};
+/* Uchburchaklarni f = c chizig'i bo'yicha ikkiga ajratadi: [ichki, tashqi]. Chiziq yonida to'r h gacha maydalanadi. Nuqta: [x, y, z, nx, ny, nz] */
+function carve(list, f, h = .1, c = 0) {
+  const In = [], Out = [], mid = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), len = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), F = p => f(p[0], p[1], p[2]) - c;
+  const go = (A, B, C, a, b, e) => {
+    const l = [len(A, B), len(B, C), len(C, A)], m = Math.max(...l);
+    if (m > h && ((a < 0) !== (b < 0) || (a < 0) !== (e < 0) || Math.abs(F(A.map((v, i) => (v + B[i] + C[i]) / 3))) < m * .3)) { if (l[0] !== m) return l[1] === m ? go(B, C, A, b, e, a) : go(C, A, B, e, a, b); const M = mid(A, B, .5), g = F(M); go(A, M, C, a, g, e); go(M, B, C, g, b, e); return; }
+    const k = (a < 0) + (b < 0) + (e < 0); if (k === 3) return In.push([A, B, C]); if (!k) return Out.push([A, B, C]);
+    const one = k === 1, is = v => (v < 0) === one; if (is(b)) [A, B, C, a, b, e] = [B, C, A, b, e, a]; else if (is(e)) [A, B, C, a, b, e] = [C, A, B, e, a, b];
+    const P = mid(A, B, a / (a - b)), Q = mid(A, C, a / (a - e)), [x, y] = one ? [In, Out] : [Out, In]; x.push([A, P, Q]); y.push([P, B, C], [P, C, Q]);
   };
-  const lv = [[0, -.05], [.07, 0], [.5, 0], [.9, 0], [1, 0]].map(([h, dy]) => ringAt(mix(G.x0, G.t0, h), mix(G.x1, G.t1, h), mix(G.w0, G.w1, h ** 1.25), mix(G.y0, G.y1, h) + dy, .12));
-  const cx = (G.t0 + G.t1) / 2, lx = (G.t0 - G.t1) / 2; for (const [s, dy] of [[.96, .03], [.8, .055], [.45, .07]]) lv.push(ringAt(cx + lx * s, cx - lx * s, G.w1 * s, G.y1 + dy, .12 * s));
-  const n = lv[0].p.length; for (let i = 0; i < lv.length - 1; i++) for (let j = 0; j < n; j++) { const t = lv[i].t[j], m = i === 0 ? 'dark' : i < 3 ? t : 'paint'; quad(m, lv[i].p[j], lv[i + 1].p[j], lv[i + 1].p[(j + 1) % n], lv[i].p[(j + 1) % n]); }
-  const c = v(cx, G.y1 + .075, 0); for (let j = 0; j < n; j++) tri('paint', lv.at(-1).p[j], c, lv.at(-1).p[(j + 1) % n]);
-  // umumiy silliq normallar, keyin materialga ajratish
-  const all = new X3.BufferGeometry(); all.setAttribute('position', new X3.Float32BufferAttribute(pos, 3)); all.setAttribute('uv', new X3.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2)); all.setIndex(Object.values(idx).flat()); all.computeVertexNormals();
-  const kit = new Kit(); for (const m in idx) if (idx[m].length) { const g = all.clone(); g.setIndex(idx[m]); kit.add(m, g); }
-  // mayda qismlar
-  const zAt = x => { let b = st[0]; for (const s of st) if (Math.abs(s[0] - x) < Math.abs(b[0] - x)) b = s; return b; };
-  for (const x of P.ax) for (const s of [1, -1]) { const w = zAt(x)[1]; kit.add('dark', new X3.CircleGeometry(P.r + .075, 22), x, P.r + .02, s * (w + .006), s > 0 ? 0 : PI); }
-  const seam = (x, y0, y1) => { for (const s of [1, -1]) kit.box('dark', .014, y1 - y0, .012, x, y0, s * (zAt(x)[1] - .002)); };
-  const [d1, d2, d3] = van ? [.95, .1, -.85] : [G.x0 - .25, mix(G.x0, G.x1, .47), G.x1 + .55]; for (const d of [d1, d2, d3]) seam(d, K[4][2] + .14, G.y0 - .07);
-  for (const d of [d2 + .2, d3 + .2]) for (const s of [1, -1]) kit.box('chrome', .16, .025, .03, d, G.y0 - .17, s * (zAt(d)[1] - .005));
-  for (const s of [1, -1]) kit.box('paint', .1, .12, .2, G.x0 - .42, G.y0 + .02, s * (G.w0 + .12), 0, .04);
-  const fy = K[0][2], ft = K[0][4]; kit.box('dark', .05, .11, K[0][1] * 1.35, xf + .012, ft - .17, 0, 0, .02).box('dark', .05, .09, K[0][1] * 1.7, xf - .01, fy + .01, 0, 0, .02).box('chrome', .02, .025, K[0][1] * 1.3, xf + .035, ft - .06, 0);
-  kit.box('plate', .02, .11, .5, xf + .045, fy + .09, 0).box('plate', .02, .11, .5, xr - .045, K.at(-1)[2] + .16, 0);
+  for (const [A, B, C] of list) go(A, B, C, F(A), F(B), F(C)); return [In, Out];
+}
+/* Kuzov perimetri: old va orqa burchagi yumaloq to'rtburchak, 0..1 ulushlarda */
+const outline = (nf, nr, N) => { const D = []; for (let i = 0; i <= 2000; i++) { const q = i / 2000 * PI, c = Math.cos(q), n = c > 0 ? nf : nr; D.push([Math.sign(c) * Math.abs(c) ** (2 / n), Math.sin(q) ** (2 / n)]); } const L = [0]; for (let i = 1; i <= 2000; i++) { const a = D[i - 1], b = D[i]; L.push(L[i - 1] + Math.hypot((b[0] - a[0]) * 1.6, b[1] - a[1]) + (Math.abs(b[0]) > .68 && b[1] > .4 ? .0006 : 0)); }
+  const R = []; let j = 0; for (let i = 0; i <= N; i++) { while (j < 2000 && L[j] < L[2000] * i / N) j++; R.push(D[j]); } R[0][1] = R[N][1] = 0; return [...R, ...R.slice(1, -1).reverse().map(p => [p[0], -p[1]])]; };
+/* Halqalardan sirt: silliq normal bilan uchburchaklar ro'yxati. part(i) qaysi bo'lakka tegishli */
+const skin = (rows, part, res) => {
+  const n = rows[0].length, V = rows.flat(), nn = V.map(() => [0, 0, 0]), T = [];
+  for (let i = 0; i < rows.length - 1; i++) for (let j = 0; j < n; j++) { const a = i * n + j, b = i * n + (j + 1) % n, c = a + n, d = b + n; for (const t of [[a, c, b], [b, c, d]]) { const [A, B, C] = t.map(k => V[k]), u = B.map((v, k) => v - A[k]), w = C.map((v, k) => v - A[k]), N = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; if (Math.hypot(...N) < 1e-9) continue; for (const k of t) for (let q = 0; q < 3; q++) nn[k][q] += N[q]; T.push([t, part(i)]); } }
+  const at = new Map(); V.forEach((p, i) => { const k = p.map(v => Math.round(v * 2e3)).join(), o = at.get(k); if (o) { for (let q = 0; q < 3; q++) o[q] += nn[i][q]; nn[i] = o; } else at.set(k, nn[i]); });
+  const Q = V.map((p, i) => { const l = Math.hypot(...nn[i]) || 1; return [...p, ...nn[i].map(v => v / l)]; }); for (const [t, k] of T) (res[k] ||= []).push(t.map(i => Q[i]));
+  return res;
+};
+/* Uchburchaklar ro'yxatlarini Kit bo'laklariga aylantiradi */
+function putTris(kit, out) {
+  for (const m in out) { const n = out[m].length * 9, p = new Float32Array(n), q = new Float32Array(n), u = new Float32Array(n / 3 * 2); let i = 0; for (const t of out[m]) for (const v of t) { p.set(v.slice(0, 3), i); q.set(v.slice(3), i); i += 3; } const g = new X3.BufferGeometry(); g.setAttribute('position', new X3.BufferAttribute(p, 3)); g.setAttribute('normal', new X3.BufferAttribute(q, 3)); g.setAttribute('uv', new X3.BufferAttribute(u, 2)); kit.add(m, g); }
+}
+/* q: to'r yirikligi. 1 yaqindan, 4 uzoqdan ko'rish uchun */
+function carGeo(P, q = 1) {
+  const out = {}, put = (m, l) => { const o = out[m] ||= []; for (const t of l) o.push(t); }, kit = new Kit(q > 1 ? 0 : 1), G = P.gh, pad = (w, h, d, r) => q > 1 ? new X3.BoxGeometry(w, h, d) : new X3.RoundedBoxGeometry(w, h, d, 1, r), top = curve(P.top), bot = curve(P.bot), Fi = curve(P.F), Ri = curve(P.R);
+  const Wt = curve([[0, .9], [.08, .955], [.3, .982], [.5, .98], [.62, .99], [.71, 1], [.78, .985], [.9, .962], [1, .92]]);
+  /* --- Pastki kuzov --- */
+  const O = outline(P.nf, P.nr, q > 1 ? 24 : 34), xAt = (u, t) => u > 0 ? u * (P.xf - Fi(t)) : -u * (P.xr + Ri(t)), pt = (o, t) => { const x = xAt(o[0], t), b = bot(x); return [x, b + t * (top(x) - b), o[1] * P.w * Wt(t)]; };
+  const zS = (x, y) => { const b = bot(x), t = clamp((y - b) / (top(x) - b), 0, 1), k = x > 0 ? x / (P.xf - Fi(t)) : x / (P.xr + Ri(t)), n = x > 0 ? P.nf : P.nr; return P.w * Wt(t) * Math.max(0, 1 - Math.min(1, k) ** n) ** (1 / n); };
+  const lv = [0, .06, .14, .28, .46, .6, .67, .71, .75, .83, .91, .96, 1], in1 = [.97, .85, .6, .3, 0], r1 = O.map(o => pt(o, 1));
+  const ease = x => { const k = clamp(Math.min(P.xf - Fi(1) - x, x - P.xr - Ri(1)) / .7, 0, 1); return k * (2 - k); };
+  const rows = [ O.map(o => { const p = pt(o, 0); return [p[0], p[1] + .02, p[2] * .02]; }), ...lv.map(t => O.map(o => pt(o, t))), ...in1.map(s => r1.map(p => [p[0], p[1] + P.crown * ease(p[0]) * (1 - s ** 2.6), p[2] * s]))];
+  const B = skin(rows, i => i === 0 ? 'floor' : i < lv.length ? 'wall' : 'deck', {}); put('gap', B.floor);
+  let wall = B.wall, deck = B.deck; const take = (l, f, h, c) => carve(l, f, h * q, c), seam = (l, f, h = .12, w = .0055, m = 'gap') => { const [a, b] = take(l, f, h, -w), [s, o] = take(b, f, h, w); put(m, s); return [...a, ...o]; };
+  const AR = P.r + .06, arch = (x, y) => Math.min(...P.ax.map(a => Math.hypot(x - a, y - P.r)));
+  wall = take(wall, (x, y) => arch(x, y) - AR, .06)[1];
+  if (P.clad) { const [c, w] = take(wall, (x, y) => Math.min(arch(x, y) - AR - P.clad, y - bot(x) - .13), .07); put('trim', c); wall = w; } else { const [c, w] = take(wall, (x, y) => y - bot(x) - .035, .2); put('trim', c); wall = w; }
+  // eshiklar, benzin qopqog'i
+  for (const [a, b] of P.doors) { const f = polyF([[a, bot(0) + (P.clad ? .16 : .1)], [a + .02, 3], [b, 3], [b, bot(0) + (P.clad ? .16 : .1)]], .1); wall = seam(wall, (x, y, z) => Math.abs(z) < P.w * .7 ? 1 : smax(f(x, y), AR + .05 - arch(x, y), .05), .15); }
+  wall = seam(wall, (x, y, z) => z < P.w * .6 ? 1 : Math.max(Math.abs(x - P.ax[1] + .17), Math.abs(y - top(P.ax[1]) + .15)) - .07, .09, .004);
+  /* Old va orqa: a = burchakni aylanib o'tgan masofa */
+  const front = g => (x, y, z) => x < .4 ? 1 : g(Math.abs(z) + P.xf - x, y), rear = g => (x, y, z) => x > -.4 ? 1 : g(Math.abs(z) + x - P.xr, y), z0 = g => (x, y, z) => x < P.xf - .5 ? 1 : g(Math.abs(z), y);
+  const mirrorPoly = (p, k) => polyF([...p, ...p.filter(q => q[0] > 0).reverse().map(q => [-q[0], q[1]])], k);
+  const hf = polyF(P.head, .05); { let [l, w] = take(wall, front(hf), .05); wall = w; let r;[l, r] = take(l, front(hf), .05, -.011); put('gap', r);[r, l] = (([i, o]) => [o, i])(take(l, front(hf), .05, -.026)); put('lampF', r); // kunduzgi chiroq hoshiyasi
+    for (const [a, y] of P.proj) { const c = front((u, v) => Math.hypot((u - a) * .8, v - y));[r, l] = take(l, c, .03, .046); let e;[r, e] = take(r, c, .03, .034); put('chrome', e); put('lampF', r); } put('lampB', l); }
+  { const g = mirrorPoly(P.grille, .03), v = P === CARS.van; let [l, w] = take(wall, z0(g), v ? .025 : .07); wall = w; let r;[l, r] = take(l, z0(g), v ? .025 : .07, -.012); put('chrome', r); const y0 = P.grille[0][1], dy = (P.grille.at(-1)[1] - y0) / (P.slats + 1); for (let i = 1; i <= P.slats; i++) { const y = y0 + dy * i;[r, w] = take(l, (_, v) => v - y - .007, 1);[r, l] = (([a, b]) => [b, a])(take(r, (_, v) => v - y + .007, 1)); put('steel', r); l = [...l, ...w]; } put('gap', l); }
+  { const g = mirrorPoly(P.intake, .04), [l, w] = take(wall, z0(g), .08); wall = w; put('gap', l); const c = front((a, y) => Math.hypot((a - P.fog[0]) * .75, y - P.fog[1])); let [r, o] = take(wall, c, .04, .055); wall = o;[r, o] = take(r, c, .04, .036); put('gap', o); put('lampF', r); }
+  const tf = polyF(P.tail, .05); { let [l, w] = take(wall, rear(tf), .07); wall = w; let r;[l, r] = take(l, rear(tf), .05, -.009); put('gap', r); const ym = (Math.min(...P.tail.map(p => p[1])) + Math.max(...P.tail.map(p => p[1]))) / 2 - .012;{ const [i, o] = take(l, rear((a, y) => tf(a, y)), .05, -.034), [u, v] = take(i, (_, y) => y - ym - .016, 1), [d, c] = take(u, (_, y) => y - ym + .016, 1); put('chrome', c); put('lampR', [...o, ...v, ...d]); } }
+  if (P.bar) { const [l, w] = take(wall, (x, y, z) => x > P.xr + .4 ? 1 : Math.abs(z) - P.tail[0][0], .4), [u, v] = take(l, (_, y) => y - P.bar - .012, 1), [d, c] = take(u, (_, y) => y - P.bar + .012, 1); wall = [...w, ...v, ...d]; put('chrome', c); }
+  wall = seam(wall, (x, y, z) => x > P.xr + .45 ? 1 : smax(Math.abs(z) - P.trunk, P.plateR - .1 - y, .06), .1); // yukxona qopqog'i
+  wall = seam(wall, front((a, y) => a > 1.7 ? 1 : y - bot(P.xf) - (top(P.xf - .1) - bot(P.xf)) * (P === CARS.van ? .48 : .8)), .15, .004); // bamper choki
+  { const [d, w] = take(wall, (x, y, z) => x > P.xr + .5 ? 1 : Math.max(y - bot(P.xr) - .11, Math.abs(z) - P.w * .72), .12); wall = w; put('trim', d); const [e, o] = take(wall, rear(polyF([[P.w * .72, bot(P.xr) + .14], [P.w * .72, bot(P.xr) + .175], [P.w * .72 + .2, bot(P.xr) + .175], [P.w * .72 + .2, bot(P.xr) + .14]], .01)), .03); wall = o; put('lampR', e); }
+  put('paint', wall);
+  // kapot va bagaj choki, salon o'rni ochiladi
+  const GO = outline(G.nf, G.nr, q > 1 ? 18 : 28), gm = h => { const a = mix(G.x0, G.t0, h) + .035 * Math.sin(h * PI), b = mix(G.x1, G.t1, h) - .03 * Math.sin(h * PI); return [(a + b) / 2, (a - b) / 2, mix(G.w0, G.w1, h ** 1.35)]; };
+  { const [c, l, w] = gm(0); deck = take(deck, (x, y, z) => { const k = Math.abs(x - c) / (l - .06), n = x > c ? G.nf : G.nr; return ((k ** n + (Math.abs(z) / (w - .04)) ** n) ** (1 / n) - 1) * .7; }, .12)[1]; }
+  if (P !== CARS.van) { deck = seam(deck, (x, y, z) => x < G.x0 - .35 ? 1 : Math.abs(z) - mix(P.w * .8, P.w * .7, clamp((x - G.x0) / (P.xf - G.x0), 0, 1)), .12); }
+  put('paint', deck);
+  // arka labi va ichi
+  for (const ax of P.ax) for (const s of [1, -1]) { const N = q > 1 ? 10 : 20, lo = Math.asin(clamp((bot(ax) + .05 - P.r) / AR, -1, 0)), th = i => lo + (PI - 2 * lo) * i / N, ring = (R, dz) => Array.from({ length: N + 1 }, (_, i) => { const x = ax + Math.cos(th(i)) * R, y = Math.max(P.r + Math.sin(th(i)) * R, bot(ax) - .01); return [x, y, s * (zS(ax + Math.cos(th(i)) * AR, y) + dz)]; });
+    const band = (m, a, b, nf) => { const l = []; for (let i = 0; i < N; i++) { const v = (p, k) => [...p, ...nf(k)], q = [v(a[i], i), v(a[i + 1], i + 1), v(b[i], i), v(b[i + 1], i + 1)]; l.push(...(s > 0 ? [[q[0], q[2], q[1]], [q[1], q[2], q[3]]] : [[q[0], q[1], q[2]], [q[1], q[3], q[2]]])); } put(m, l); };
+    const lip = ring(AR + (P.clad ? .028 : .018), .002), out1 = ring(AR + .003, .009), into = i => [-Math.cos(th(i)), -Math.sin(th(i)), 0], sd = i => [Math.cos(th(i)) * .35, Math.sin(th(i)) * .35, s * .87], m = P.clad ? 'trim' : 'paint';
+    band(m, out1, lip, sd); band(m, ring(AR - .006, -.02), out1, into); band('gap', ring(AR - .006, -.34), ring(AR - .006, -.02), into);
+    { const c = new X3.CircleGeometry(AR, 20), q = c.attributes.position; for (let i = 0; i < q.count; i++) q.setY(i, Math.max(q.getY(i), bot(ax) + .02 - P.r)); kit.add('gap', c, ax, P.r, s * (P.w - .33), s > 0 ? 0 : PI); } }
+  /* --- Salon --- */
+  const gy = h => mix(G.y0, G.y1, h), gr = (h, y, sx = 1, sz = sx) => { const [c, l, w] = gm(clamp(h, 0, 1)); return GO.map(o => [c + o[0] * l * sx, y, o[1] * w * sz]); };
+  const hs = [0, .15, .4, .65, .88, 1], S = skin([gr(0, G.y0 - .07), ...hs.map(h => gr(h, gy(h))), ...[.98, .92, .75, .45, 0].map(s => gr(1, G.y1 + G.crown * (1 - s ** 2.6), mix(s, 1, .0), s))], i => i < hs.length ? 'side' : 'roof', {});
+  const hh = y => clamp((y - G.y0) / (G.y1 - G.y0), 0, 1), yb = G.y0 + .045, yt = G.y1 - .035; let side = S.side, glass = [];
+  const wf = s => (x, y, z) => { const h = hh(y), [c, , w] = gm(h); return (x - c) * s < .15 ? 1 : smax(smax(Math.abs(z) - w * (s > 0 ? .875 : .85), yb - .005 - y, .05), y - yt - .012 + z * z * .05, .05); };
+  const sf = (x, y, z) => { const h = hh(y), [c, l, w] = gm(h); return Math.abs(z) < w * .8 ? 1 : smax(smax((x - (c + l - G.a)) * .8, (c - l + G.c - x) * .8, .03), smax(yb - y + (P === CARS.van ? 0 : (-x - .2) * .012), y - yt, .02), .07); };
+  for (const f of [wf(1), wf(-1), sf]) { let [l, w] = take(side, f, .11, .012); side = w; let r;[l, r] = take(l, f, .11); put('gap', r); if (f === sf) for (const p of P.posts) { const [u, v] = take(l, x => x - p - .034, 1), [d, c] = take(u, x => x - p + .034, 1); put('gap', c); l = [...v, ...d]; } glass.push(...l); }
+  { const [r, l] = take(glass, (x, y, z) => { const h = hh(y), [c, , w] = gm(h); return x - c < .15 || Math.abs(z) > w * .875 ? 1 : yt - .035 - y; }, .1); put('gap', r); glass = l; } // old oyna tepasidagi qora tasma
+  put('cglass', glass); for (const [a, b] of P.doors) side = seam(side, (x, y, z) => Math.abs(z) < P.w * .3 ? 1 : (x - b) * 1, .15);
+  put('paint', side); put('paint', S.roof);
+  if (q === 1) put('lining', [...side, ...S.roof].map(([a, b, c]) => [a, c, b].map(p => [p[0] - p[3] * .012, p[1] - p[4] * .012, p[2] - p[5] * .012, -p[3], -p[4], -p[5]])));
+  putTris(kit, out);
+  /* --- Salon ichi --- */
+  const [sx, sy] = P.seat, wi = G.w0 - .06, fl = bot(0) + .1, tub = new X3.BoxGeometry(G.x0 - G.x1 - (P === CARS.van ? .5 : .24), G.y0 - fl, wi * 2); { const ix = tub.index.array; for (let i = 0; i < ix.length; i += 3) [ix[i], ix[i + 1]] = [ix[i + 1], ix[i]]; const n = tub.attributes.normal.array; for (let i = 0; i < n.length; i++) n[i] *= -1; } kit.add('trim', tub, (G.x0 + G.x1) / 2 - (P === CARS.van ? .13 : 0), (G.y0 + fl) / 2, 0);
+  const rowsS = [sx - .1, sx - .98, ...(P === CARS.van ? [sx - 1.75] : [])]; rowsS.forEach((x, i) => { for (const s of [1, -1]) { const z = s * wi * .5, bw = i ? wi * .92 : .46; kit.add('seat', pad(.5, .15, bw, .05), x + .1, sy - .045, z); kit.add('seat', pad(.13, .6, bw, .05), x - .19, sy + .27, z, 0, 0, .2); kit.add('seat', pad(.08, .16, .24, .03), x - .29, sy + .64, z); } });
+  const dx = P === CARS.van ? sx + .66 : sx + .78; kit.box('trim', .34, .2, wi * (P === CARS.van ? 1.7 : 1.94), dx, G.y0 - .15, 0, 0, .05); kit.add('gap', new X3.TubeGeometry(new X3.CatmullRomCurve3(Array.from({ length: 10 }, (_, i) => new X3.Vector3(Math.cos(i / 5 * PI) * .18, Math.sin(i / 5 * PI) * .18, 0)), true), 18, .016, 5, true), dx - .27, G.y0 - .02, -wi * .5, PI / 2, .35, 0);
+  /* --- Mayda qismlar --- */
+  const dir = (x, y) => Math.atan2(zS(x - .05, y) - zS(x + .05, y), .1); // yon devor burilishi
+  for (const [, b] of P.doors) for (const s of [1, -1]) { const x = b + .13, y = top(x) - .135; kit.box('gap', .2, .055, .02, x, y - .012, s * (zS(x, y) - .006), -s * -dir(x, y), .008).box(P.clad ? 'chrome' : 'paint', .19, .026, .03, x, y + .006, s * (zS(x, y) + .016), 0, .011); }
+  for (const s of [1, -1]) { const x = P.gh.x0 - G.a - .1, y = G.y0 + .1, z = G.w0 + .13, sh = new X3.SphereGeometry(1, q > 1 ? 8 : 14, q > 1 ? 6 : 10); { const p = sh.attributes.position; for (let i = 0; i < p.count; i++) p.setX(i, Math.max(p.getX(i), -.35)); sh.scale(.085, .072, .115); sh.computeVertexNormals(); } kit.add('paint', sh, x, y, s * z); kit.box('chrome', .006, .1, .17, x - .031, y - .05, s * z, 0).box('gap', .05, .03, .16, x, y - .065, s * (z - .09), 0, .012); }
+  for (const z of P === CARS.van ? [.16, -.3] : [.12, -.42]) kit.add('gap', new X3.BoxGeometry(.012, .014, G.w0 * .66), G.x0 - .035, G.y0 + .062, z, 0, -.04, .6);
+  const px = (y, f) => { const x = f ? P.xf : P.xr, t = (y - bot(x)) / (top(x) - bot(x)); return f ? P.xf - Fi(t) : P.xr + Ri(t); }, fp = P.intake.at(-1)[1] + (P.grille[0][1] > P.intake.at(-1)[1] + .13 ? .06 : .0);
+  kit.box('gap', .02, .13, .53, px(fp, 1) + .004, fp - .01, 0).box('plate', .02, .11, .5, px(fp, 1) + .012, fp, 0).box('gap', .02, .13, .56, px(P.plateR - .13, 0) - .002, P.plateR - .2, 0).box('plate', .02, .11, .5, px(P.plateR - .13, 0) - .01, P.plateR - .19, 0);
+  const by = P.head[1][1] + (P === CARS.hatch ? .0 : .035); kit.add('chrome', new X3.SphereGeometry(1, 12, 8).scale(.012, .026, .055), px(by, 1) + .004, by, 0);
+  if (!P.clad) kit.add('steel', new X3.CylinderGeometry(.03, .03, .14, 10, 1, true), P.xr + .06, bot(P.xr) + .01, .45, 0, 0, PI / 2);
+  if (P !== CARS.van) kit.add('paint', new X3.CylinderGeometry(.008, .035, .05, 8).scale(2.2, 1, .4), G.t1 + .24, G.y1 + G.crown + .005, 0);
+  if (P.spoiler) kit.box('paint', .2, .026, G.w1 * 1.12, G.t1 + .03, G.y1 + .006, 0, 0, .012).box('lampR', .012, .014, .3, G.t1 - .07, G.y1 + .012, 0);
+  if (P.rails) for (const s of [1, -1]) kit.box('steel', 1.75, .03, .035, -.72, G.y1 + .045, s * (G.w1 - .1), 0, .013).box('gap', .1, .05, .03, .06, G.y1 + .005, s * (G.w1 - .1)).box('gap', .1, .05, .03, -1.48, G.y1 + .005, s * (G.w1 - .1));
   return kit;
 }
-const wheelGeo = () => {
-  const tire = new X3.LatheGeometry([[.62, -.1], [.9, -.105], [.985, -.08], [1, -.04], [1, .04], [.985, .08], [.9, .105], [.62, .1]].map(p => new X3.Vector2(p[0], p[1] * 3)), 26), rim = new Kit();
-  rim.add('rim', new X3.CylinderGeometry(.62, .62, .5, 22, 1, true)).add('rim', new X3.CylinderGeometry(.15, .15, .6, 10)); for (let i = 0; i < 5; i++) { const a = i / 5 * PI * 2; for (const o of [-.09, .09]) rim.add('rim', new X3.BoxGeometry(.56, .5, .1), Math.cos(a + o) * .34, 0, -Math.sin(a + o) * .34, a + o); }
-  rim.add('hub', new X3.CylinderGeometry(.6, .6, .3, 18)).add('tire', tire); return rim;
+/* Chiroq shu'lasi va cho'tka uchun o'lchamlar */
+for (const P of Object.values(CARS)) { const c = p => p.reduce((a, q) => [a[0] + q[0] / p.length, a[1] + q[1] / p.length], [0, 0]), [ha, hy] = c(P.proj), [ta, ty] = c(P.tail); P.lf = [P.xf - ha * .22, hy, ha * .82]; P.lr = [P.xr + ta * .12, ty, ta * .8]; }
+/* Haydovchi: rulda o'tiradi, egasi do'konga kirsa ko'rinmaydi. Nol nuqta: o'rindiq ustida */
+const driverGeo = () => { const k = new Kit(), arm = s => new X3.TubeGeometry(new X3.CatmullRomCurve3([[-.08, .46, s * .19], [.12, .27, s * .24], [.36, .34, s * .12]].map(p => new X3.Vector3(...p))), 6, .042, 6);
+  k.add('shirt', new X3.CapsuleGeometry(.15, .26, 3, 10).scale(.8, 1, 1.18), -.1, .3, 0, 0, 0, .14).add('skin', new X3.SphereGeometry(.098, 12, 10).scale(1, 1.22, .86), -.11, .72, 0).add('skin', new X3.CylinderGeometry(.05, .055, .12, 8), -.12, .59, 0).add('hair', new X3.SphereGeometry(.106, 12, 8, 0, PI * 2, 0, PI * .5).scale(1, 1.15, .9), -.128, .745, 0, 0, 0, .25);
+  for (const s of [1, -1]) k.add('shirt', arm(s)).add('skin', new X3.SphereGeometry(.04, 6, 5), .38, .345, s * .11); return k; };
+/* G'ildirak: o'qi y bo'ylab, radiusi 1, ikki tomoni bir xil */
+const wheelGeo = (seg = 26) => {
+  const rim = new Kit(), lathe = (m, p, n = seg) => rim.add(m, new X3.LatheGeometry(p.map(([x, y]) => new X3.Vector2(x, y)), n));
+  lathe('tire', [[.7, -.27], [.76, -.31], [.88, -.325], [.965, -.27], [1, -.16], [1, .16], [.965, .27], [.88, .325], [.76, .31], [.7, .27]]);
+  for (const s of [1, -1]) { const L = [[.6, .1], [.64, .24], [.675, .285], [.715, .285], [.715, .24]].map(([x, y]) => [x, y * s]); lathe('rim', s > 0 ? L : L.reverse()); }
+  rim.add('gap', new X3.CylinderGeometry(.63, .63, .2, seg)); rim.add('steel', new X3.CylinderGeometry(.47, .47, .24, seg)).add('rim', new X3.CylinderGeometry(.13, .13, .46, 12)).add('gap', new X3.CylinderGeometry(.07, .07, .48, 10));
+  for (let i = 0; i < 10; i++) { const a = i / 10 * PI * 2, g = new X3.BoxGeometry(.56, .4, .08), p = g.attributes.position; for (let j = 0; j < p.count; j++) if (p.getX(j) > 0) { p.setY(j, p.getY(j) * 1.3); p.setZ(j, p.getZ(j) * (i % 2 ? .7 : 1.25)); } g.computeVertexNormals(); rim.add('rim', g, Math.cos(a) * .36, 0, -Math.sin(a) * .36, a); }
+  return rim;
 };
-const TRUCK_AX = [3.7, -2.9, -4.1];
-function truckKit() { // yoqilg'i tashuvchi, old tomoni +x; g'ildiraklari alohida aylanadi
-  const k = new Kit(), R = 1.2, tank = new X3.CapsuleGeometry(R, 5.2, 6, 26); tank.rotateZ(PI / 2); tank.scale(1, .92, 1);
-  k.add('white', tank, -1.6, 2.25, 0).box('red', 5.6, .34, .02, -1.6, 2.1, 1.205).box('red', 5.6, .34, .02, -1.6, 2.1, -1.205).box('dark', 9.2, .28, .9, -.4, .78, 0).box('dark', 6.6, .5, 1.9, -1.7, .85, 0, 0, .1);
-  k.box('white', 2.1, 2.1, 2.35, 3.75, .75, 0, 0, .16).box('glass', .1, .85, 2.05, 4.78, 1.8, 0, 0, .04).box('glass', 1.0, .75, 2.38, 3.95, 1.85, 0, 0, .05).box('dark', .12, .7, 2.2, 4.78, .7, 0, 0, .04).box('dark', .5, .22, 2.4, 4.6, .42, 0, 0, .06).box('chrome', 5.4, .06, .5, -1.6, 3.32, 0);
-  for (const s of [1, -1]) k.box('lampF', .06, .2, .36, 4.86, .85, s * .85).box('lampR', .05, .16, .4, -5.05, .8, s * .9);
+const TRUCK_AX = [3.55, -2.9, -4.1];
+/* Yoqilg'i tashuvchi, old tomoni +x; g'ildiraklari alohida aylanadi */
+function truckKit() {
+  const k = new Kit(1), out = {}, put = (m, l) => { const o = out[m] ||= []; for (const t of l) o.push(t); };
+  // kabina
+  const O = outline(9, 12, 30), Y = [.62, .7, 1, 1.35, 1.7, 1.78, 2.1, 2.5, 2.72], xf = y => 4.86 - .2 * clamp((y - 1.7) / 1.02, 0, 1) - (y < .7 ? .05 : 0), xr = 2.78, wd = y => 1.2 - .07 * clamp((y - 1.7) / 1.02, 0, 1), ring = (y, s = 1) => { const a = xf(y), c = (a + xr) / 2, l = (a - xr) / 2; return O.map(o => [c + o[0] * l * s, y, o[1] * wd(y) * s]); };
+  const C = skin([ring(.62, .02), ...Y.map(y => ring(y)), ...[.97, .88, .6, 0].map(s => ring(2.72, s).map(p => [p[0], 2.72 + .16 * (1 - s ** 3), p[2]]))], i => i ? i <= Y.length - 1 ? 'wall' : 'roof' : 'floor', {}); put('gap', C.floor); let w = C.wall, r, l; const fa = (x, y) => .62 - Math.hypot(x - TRUCK_AX[0], y - .5); w = carve(w, (x, y) => -fa(x, y), .1)[1];
+  const cut = (m, f, h = .1, e = 0) => { [l, w] = carve(w, f, h, e); put(m, l); }, F = g => (x, y, z) => x < 4.2 ? 1 : g(z, y), D = g => (x, y, z) => Math.abs(z) < 1 ? 1 : g(x, y), rect = (a, b, c, d, q) => polyF([[a, c], [b, c], [b, d], [a, d]], q);
+  for (const f of [F(rect(-1.02, 1.02, 1.74, 2.58, .16)), D(polyF([[3.35, 1.72], [4.5, 1.66], [4.36, 2.52], [3.35, 2.52]], .12))]) { [l, w] = carve(w, f, .08, .02); [l, r] = carve(l, f, .08); put('gap', r); put('cglass', l); }
+  cut('gap', F(rect(-.86, .86, 1.0, 1.42, .08)), .1); cut('trim', F(rect(-2, 2, .5, .72, .05)), .3);
+  for (const s of [1, -1]) { const f = F((z, y) => rect(.62, 1.13, .78, .97, .08)(z * s, y)); [l, w] = carve(w, f, .06, .015); [l, r] = carve(l, f, .06); put('gap', r); const [a, b] = carve(l, F((z, y) => Math.min(Math.hypot(z * s - .78, y - .875), Math.hypot(z * s - .97, y - .875)) - .07), .04); put('lampF', a); put('lampB', b); }
+  { const dr = rect(3.22, 4.56, .86, 2.6, .12), f = D((x, y) => smax(dr(x, y), fa(x, y) + .06, .05)); [l, w] = carve(w, f, .12, -.008); put('white', l); [l, w] = carve(w, f, .12, .008); put('gap', l); }
+  put('white', w); put('white', C.roof); put('lining', [...C.wall, ...C.roof].filter(t => t[0][1] > 2.55 || t[0][0] < 3.3).map(([a, b, c]) => [a, c, b].map(p => [p[0] - p[3] * .02, p[1] - p[4] * .02, p[2] - p[5] * .02, -p[3], -p[4], -p[5]]))); putTris(k, out);
+  for (let i = 0; i < 4; i++) k.box('chrome', .03, .03, 1.62, 4.85, 1.06 + i * .095, 0);
+  k.box('trim', 1.7, .1, 2.1, 3.85, 1.42, 0).box('trim', .3, .25, 2.1, 4.4, 1.48, 0, 0, .06).add('gap', new X3.TubeGeometry(new X3.CatmullRomCurve3(Array.from({ length: 10 }, (_, i) => new X3.Vector3(Math.cos(i / 5 * PI) * .24, Math.sin(i / 5 * PI) * .24, 0)), true), 18, .02, 5, true), 4.16, 1.76, -.58, PI / 2, .7);
+  for (const s of [1, -1]) k.box('seat', .55, .16, .55, 3.7, 1.42, s * .58, 0, .05).box('seat', .16, .8, .55, 3.42, 1.5, s * .58, 0, .05);
+  { const P = driverGeo().parts; for (const m in P) for (const g of P[m]) k.add(m, g, 3.72, 1.55, -.58); }
+  for (const s of [1, -1]) { k.box('gap', .16, .5, .1, 4.66, 1.85, s * 1.42, 0, .04).box('chrome', .01, .42, .08, 4.575, 1.89, s * 1.42).box('gap', .04, .04, .3, 4.62, 2.3, s * 1.28).box('trim', .34, .05, .14, 4.4, .42, s * 1.12).box('gap', .16, .035, .03, 3.42, 1.42, s * 1.215, 0, .01).box('lampF', .1, .05, .16, 4.3, 2.82, s * .75, 0, .015);
+    // qanotlar, yon to'siq, yonilg'i baki, orqa chiroqlar
+    const arc = (x, y, a0, a1, m, wz, z) => { for (let i = 0; i < 7; i++) { const a = mix(a0, a1, (i + .5) / 7); k.add(m, new X3.BoxGeometry((a1 - a0) / 7 * .6 + .02, .03, wz), x + Math.cos(a) * .6, y + Math.sin(a) * .6, z, 0, 0, a + PI / 2); } };
+    arc(TRUCK_AX[0], .5, .1, PI - .1, 'gap', .42, s * .97); for (const x of TRUCK_AX.slice(1)) arc(x, .5, .35, PI - .35, 'trim', .5, s * .95);
+    for (const y of [.5, .76]) k.box('steel', 2.6, .09, .03, -.55, y, s * 1.12); for (const x of [-1.7, -.5, .6]) k.box('steel', .05, .4, .05, x, .48, s * 1.08);
+    k.add('steel', new X3.CylinderGeometry(.3, .3, 1.1, 18), 1.75, .74, s * .82, 0, 0, PI / 2).box('gap', .05, .62, .64, 1.45, .43, s * .82, 0, .01).box('gap', .05, .62, .64, 2.05, .43, s * .82, 0, .01);
+    k.box('gap', .05, .2, .56, -5.06, .8, s * .86).box('lampR', .04, .14, .3, -5.08, .83, s * .95).box('chrome', .04, .14, .1, -5.08, .83, s * .72).box('gap', .03, .42, .5, -4.86, .3, s * .95); }
+  // sisterna: tasmalar, qopqoqlar, yurish yo'lagi, narvon, belgilar
+  const tk = new X3.CapsuleGeometry(1, 5.2, 10, 40); { const p = tk.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (Math.abs(y) > 2.6) p.setY(i, Math.sign(y) * (2.6 + (Math.abs(y) - 2.6) * .42)); } tk.rotateZ(PI / 2).scale(1.13, 1.03, 1.2); tk.computeVertexNormals(); }
+  k.add('white', tk, -1.62, 2.08, 0); for (const x of [-4.55, -3.1, -1.62, -.15, 1.3]) k.add('steel', new X3.CylinderGeometry(1, 1, .05, 40, 1, true).rotateZ(PI / 2).scale(1, 1.036, 1.206), x, 2.08, 0);
+  for (const s of [1, -1]) k.add('red', new X3.CylinderGeometry(1, 1, 5.86, 6, 1, true, PI / 2 - .14 + (s > 0 ? 0 : PI) - PI / 2, .28).rotateZ(PI / 2).scale(1, 1.033, 1.203), -1.62, 2.08, 0);
+  k.box('steel', 5.4, .04, .62, -1.62, 3.1, 0); for (const x of [-3.8, -2.35, -.9, .55]) k.cyl('steel', .26, .1, x, 3.13, 0, 18).cyl('gap', .05, .06, x, 3.23, 0, 8); for (const s of [1, -1]) k.box('steel', 5.4, .1, .03, -1.62, 3.12, s * .36);
+  for (const z of [-.22, .22]) k.box('steel', .04, 2.2, .04, -5.02, .95, z - .5); for (let i = 0; i < 7; i++) k.box('steel', .03, .03, .44, -5.02, 1.1 + i * .3, -.5);
+  k.box('trim', 9.4, .26, .3, -.2, .78, .42).box('trim', 9.4, .26, .3, -.2, .78, -.42).box('gap', 6.4, .28, 1.5, -1.62, .92, 0).box('trim', .14, .16, 2.3, -4.98, .5, 0, 0, .03);
+  k.box('steel', 1.2, .5, .3, .55, .95, 1.0, 0, .03).box('yellow', .03, .3, .4, -5.1, 1.08, .45).box('yellow', .03, .24, .4, 4.93, .46, .0); for (const x of [.25, .55, .85]) k.add('chrome', new X3.CylinderGeometry(.08, .08, .08, 12), x, 1.2, 1.17, 0, PI / 2);
   return k;
 }
 /* Kolonka: orolcha, ikki tomonli dispenser, shlanglar */
@@ -6071,7 +6194,7 @@ function brushGeo(h, r, main, alt) {
   const core = new X3.CylinderGeometry(.075, .075, h + .2, 10), u = core.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, .03, .5); g.push(tinted(core, .3, 0, h / 2, 0, true)); return X3.mergeGeometries(g);
 }
 function roofAt(P, x) { // kuzov tomining balandligi: gorizontal chotka shu chiziqdan yuradi
-  const K = P.key; let y = .3; for (let i = 0; i < K.length - 1; i++) if (x <= K[i][0] && x >= K[i + 1][0]) y = mix(K[i][4], K[i + 1][4], (K[i][0] - x) / (K[i][0] - K[i + 1][0]));
+  let y = x > P.xf || x < P.xr ? .3 : (P.topF ||= curve(P.top))(x) + P.crown;
   const G = P.gh; if (x < G.x0 && x > G.x1) y = Math.max(y, x > G.t0 ? mix(G.y1, G.y0, (x - G.t0) / (G.x0 - G.t0)) : x < G.t1 ? mix(G.y1, G.y0, (G.t1 - x) / (G.t1 - G.x1)) : G.y1 + .07); return y;
 }
 
@@ -6091,7 +6214,7 @@ function makeLife(scene, { M, lookOf, wind }) {
     bays.forEach((b, i) => {
       b.g.visible = i < S.build.wash; if (!b.g.visible) return; const c = S.cars.find(c => c.bay === i && (c.state === 'WASHING' || c.state === 'TO_BAY')), on = c && c.state === 'WASHING', stay = CONFIG.BUILD.wash.stay / (S.staff.washer ? CONFIG.STAFF.washer.boost : 1), u = on ? c.t / stay : 0, P = c && Object.values(CARS)[lookOf(c.id, c.fuel).type];
       b.k += ((on && u < .93 ? 1 : 0) - b.k) * Math.min(1, run * 4); if (c && run) b.spin += run * 6.5; const zt = L.WASH_Y + (on ? mix(-3.1, 3.1, tri(Math.min(u / .93, .9999) * 2)) : -3.3); b.z += clamp(zt - b.z, -run * 9, run * 9); b.g.position.z = b.z;
-      const half = P ? P.key[4][1] : .85, ofs = mix(1.42, half + .34, b.k), dz = b.z - L.WASH_Y; b.a.position.x = -ofs; b.b.position.x = ofs; b.a.rotation.y = b.spin; b.b.rotation.y = -b.spin; b.t.rotation.x = b.spin * 1.1; const yt = on && P ? roofAt(P, dz - .45) + .3 : 2.45; b.y += clamp(yt - b.y, -run * 5, run * 5); b.t.position.y = b.y;
+      const half = P ? P.w : .85, ofs = mix(1.42, half + .34, b.k), dz = b.z - L.WASH_Y; b.a.position.x = -ofs; b.b.position.x = ofs; b.a.rotation.y = b.spin; b.b.rotation.y = -b.spin; b.t.rotation.x = b.spin * 1.1; const yt = on && P ? roofAt(P, dz - .45) + .3 : 2.45; b.y += clamp(yt - b.y, -run * 5, run * 5); b.t.position.y = b.y;
       if (!on || !run) return; const wet = Math.min(run * 60, 3);
       if (u < .93) for (let q = 0; q < 7 * wet; q++) { const s = R() < .5 ? 1 : -1, y = .5 + R() * 2.3; fx.spawn(b.x + s * 1.6, y, b.z + .1, -s * (2.4 + R() * 2.4), R() * 1.6, (R() - .5) * 2.4, .3 + R() * .32, .07, .13, WATER, .8, 9); }
       if (u < .93) for (let q = 0; q < 2 * wet; q++) fx.spawn(b.x + (R() - .5) * 2.4, .6 + R() * 1.7, b.z + (R() - .5) * 1.4, (R() - .5) * .8, .6 + R() * .6, (R() - .5) * .8, 1.2 + R(), .7, 1.7, WHITE, .13);
@@ -6280,15 +6403,16 @@ vec3 lamps(vec3 n,vec3 rv,float gl){float a=floor((vWP.x-13.)/26.),s=0.;for(int 
     glass: std('#232c33', .06, .55, { envMapIntensity: 2.6 }), pane: std('#bcd3de', .04, 0, { transparent: true, opacity: .06, side: X3.DoubleSide, envMapIntensity: .3, depthWrite: false }), curb: std('#cfccc4', .9, 0, { map: Tex.make(concrete, [.4, .4]), normalMap: Tex.make(concN, [.5, .5], false) }), plate: std('#f0f0ea', .5),
     lampF: std('#aebac4', .08, .55, { emissive: '#fff2d8', emissiveIntensity: 0 }), lampR: std('#8e0f0d', .2, .05, { emissive: '#ff0a06', emissiveIntensity: .15 }), led: std('#ffffff', .4, 0, { emissive: '#f4f8ff', emissiveIntensity: 0 }), lamp: std('#fff', .4, 0, { emissive: '#ffd9a0', emissiveIntensity: 0 }), strip2: std('#c0201c', .4, 0, { emissive: '#ff3326', emissiveIntensity: 0 }),
     plaster: std('#fff', .9, 0, { map: Tex.make(plaster, [.25, .25]) }), panel: std('#dfe3e6', .35, .25), wood: std('#fff', .7, 0, { map: Tex.make(wood, [.6, .4]) }), roof: std('#a5a39c', .95, 0, { map: Tex.make(concrete, [.2, .2]) }), blue: std('#1766b5', .4, .05), frost: std('#d8ecf8', .25, 0, { transparent: true, opacity: .2, side: X3.DoubleSide, depthWrite: false }), umb: std('#b5402b', .9, 0, { side: X3.DoubleSide }), door: std('#22282d', .3, .4), hedge: std('#9fae7c', 1, 0, { map: Tex.make(leaves0, [.9, .9]) }),
-    trunk: std('#5b4a3a', 1), leaf: foliage(Tex.make(leaves), .012, { vertexColors: true }), tuft: foliage(Tex.make(blades), .12), ao: new X3.MeshBasicMaterial({ map: blob, transparent: true, opacity: .62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), pave: std('#fff', .92, 0, { map: Tex.make(pavers, [.5, .5]), normalMap: Tex.make(concN, [.5, .5], false) }), tire: std('#17181a', .92), rim: std('#b9bec4', .28, .85), hub: std('#4c4f53', .5, .6), wetpad: std('#4b4d4e', .16, .1),
+    cglass: std('#0b1114', .03, .1, { transparent: true, envMapIntensity: 1.5 }), gap: std('#0a0b0c', .55), trim: std('#202225', .78), lampB: std('#565c63', .16, .85), lining: std('#8b8a86', .95), seat: std('#3a3734', .85), shirt: std('#5d7391', .9), skin: std('#c08d69', .65), hair: std('#17120f', .8), trunk: std('#5b4a3a', 1), leaf: foliage(Tex.make(leaves), .012, { vertexColors: true }), tuft: foliage(Tex.make(blades), .12), ao: new X3.MeshBasicMaterial({ map: blob, transparent: true, opacity: .62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), pave: std('#fff', .92, 0, { map: Tex.make(pavers, [.5, .5]), normalMap: Tex.make(concN, [.5, .5], false) }), tire: std('#17181a', .92), rim: std('#a3a8ae', .3, .8), hub: std('#4c4f53', .5, .6), wetpad: std('#4b4d4e', .16, .1),
     goods: inside('#fff', .5, .3, { map: Tex.make(goodsTex(5), [1, 1]) }), fridge: inside('#fff', .95, .62, { map: Tex.make(goodsTex(9, true), [1, 1]) }), bar: inside('#fff', .5, .34, { map: Tex.make(barTex) }), inWall: inside('#d9d0bd', .42, .26), inWood: inside('#7b5a3c', .4, .22, { map: Tex.make(wood, [.6, .4]) }), inFloor: inside('#fff', .3, .16, { map: Tex.make(floorTex, [.5, .5]) }), bulb: inside('#ffd79a', 3.2, .9), vit: std('#c4d6de', .03, 0, { transparent: true, opacity: .1, envMapIntensity: .8, depthWrite: false }), signs: lit(Tex.make(Tex.canvas(2048, 640, g => SIGNS.forEach(([str, bg, w, fg], i) => g.drawImage(Tex.text(w, 128, bg, fg || '#fff', str, '900 84px "Segoe UI",Arial,sans-serif'), 0, i * 128)))), 1.2), flat: new X3.MeshStandardMaterial({ map: Tex.make(flat, [1, 1]), emissiveMap: Tex.make(flatE, [1, 1]), emissive: '#fff', emissiveIntensity: 0, roughness: .9 }),
     ...Object.fromEntries(FUEL_IDS.map(f => ['f_' + f, std(FT[f], .5)])),
   });
-  M.paint = ground(new X3.MeshPhysicalMaterial({ color: '#fff', roughness: .38, metalness: .18, clearcoat: 1, clearcoatRoughness: .04, envMapIntensity: 1.15 }), { gloss: 5, car: 1 }); for (const k of ['curb', 'pave', 'hedge', 'asphalt']) if (M[k]) ground(M[k]);
-  const MIRROR = ['paint', 'glass', 'vit', 'pane']; // osmon va shahar aksini kuchliroq ko'rsatadiganlar
+  M.paint = ground(new X3.MeshPhysicalMaterial({ color: '#fff', roughness: .32, metalness: .3, clearcoat: 1, clearcoatRoughness: .04, envMapIntensity: 1.15 }), { gloss: 5, car: 1 }); for (const k of ['curb', 'pave', 'hedge', 'asphalt']) if (M[k]) ground(M[k]);
+  M.cglass.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'float fz=1.-abs(dot(normalize(normal),normalize(vViewPosition)));diffuseColor.a=clamp(.6+.35*fz*fz*fz+dot(totalSpecular,vec3(.4)),0.,1.);\n#include <opaque_fragment>'); }; // qiya qaralganda oyna ko'proq aks ettiradi
+  const MIRROR = ['paint', 'glass', 'cglass', 'vit', 'pane']; // osmon va shahar aksini kuchliroq ko'rsatadiganlar
   M.lampR.customProgramCacheKey = () => 'brake'; M.lampR.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', '').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n#ifdef USE_INSTANCING_COLOR\ntotalEmissiveRadiance*=vColor.r;\n#endif'); }; // nusxa rangi faqat yorug'lik kuchi
   M.flat.userData.night = .8; M.solid = ground(new X3.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 }), { rm: 1 });
-  for (const k of ['white', 'red', 'yellow', 'dark', 'chrome', 'steel', 'blue', 'wetpad', 'door', 'panel', 'tire', 'rim', 'hub', ...FUEL_IDS.map(f => 'f_' + f)]) M[k].userData.flat = true;
+  for (const k of ['white', 'red', 'yellow', 'dark', 'chrome', 'steel', 'blue', 'wetpad', 'door', 'panel', 'tire', 'rim', 'hub', 'gap', 'trim', 'lampB', 'lining', 'seat', 'shirt', 'skin', 'hair', ...FUEL_IDS.map(f => 'f_' + f)]) M[k].userData.flat = true;
   /* Kolonka ekranlari: har kolonkaga bitta qator, quyilayotgan litr va summa jonli yuradi */
   const sc = document.createElement('canvas'); sc.width = 256; sc.height = 6 * 174; const scT = Tex.make(sc), scK = []; scT.generateMipmaps = false; scT.minFilter = X3.LinearFilter; M.screen = lit(scT, 1.4);
   let scAt = 1;
@@ -6403,16 +6527,18 @@ vec3 lamps(vec3 n,vec3 rv,float gl){float a=floor((vWP.x-13.)/26.),s=0.;for(int 
   function moveDoors(run) { for (const b in doorsAt) { const d = doorsAt[b]; if (!d) continue; d.k += clamp(life.doors[b] - d.k, -run * 2.2, run * 2.2); d.l.position.x = d.c - .47 - d.k * .8; d.r.position.x = d.c + .47 + d.k * .8; } }
 
   /* --- Mashinalar --- */
-  const CAP = CONFIG.CAP_CARS + 8, types = Object.entries(CARS).map(([name, P]) => { const G = carGeo(P).bake(M), m = {}; for (const p in G) m[p] = inst(G[p], M[p], CAP, p === 'paint'); return { name, P, m, n: 0 }; });
-  const wheels = [inst(wheelGeo().bake(M).solid, M.solid, CAP * 4 + 6)];
+  const CAP = CONFIG.CAP_CARS + 8, types = Object.entries(CARS).map(([name, P]) => { const G = carGeo(P).bake(M), lo = carGeo(P, 4).bake(M), m = {}; for (const p in G) m[p] = inst(G[p], M[p], CAP, p === 'paint'); return { name, P, m, G, lo, n: 0 }; });
+  const wheelG = [26, 14].map(n => wheelGeo(n).bake(M).solid), wheels = [inst(wheelG[0], M.solid, CAP * 4 + 6)], drivers = inst(driverGeo().bake(M).solid, M.solid, CAP, false); let nDrv = 0;
   /* Davlat raqamlari: 8 xil, har mashinaga o'zi biriktiriladi */
   { const r = rng(61), AZ = 'ABCDEFHJKLMNPQRSTUVXYZ', ch = () => AZ[r() * AZ.length | 0], reg = ['01', '10', '30', '40', '50', '60', '80', '95'];
     M.plate.map = Tex.make(Tex.canvas(512, 1024, g => { for (let i = 0; i < 8; i++) { const y = i * 128; g.fillStyle = '#f4f4ee'; g.fillRect(0, y, 512, 128); g.strokeStyle = '#15171a'; g.lineWidth = 7; g.strokeRect(6, y + 6, 500, 116); g.fillStyle = '#15171a'; g.fillRect(104, y + 6, 5, 116); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '800 74px "Arial Narrow",Arial'; g.fillText(reg[i], 56, y + 68); g.fillText(`${ch()} ${100 + (r() * 900 | 0)} ${ch()}${ch()}`, 292, y + 68, 330); g.fillStyle = '#0099b5'; g.fillRect(470, y + 34, 30, 11); g.fillStyle = '#1eb53a'; g.fillRect(470, y + 60, 30, 11); } }));
     M.plate.onBeforeCompile = s => { s.vertexShader = 'attribute float aP;\n' + s.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv=vec2(uv.x*2.,(clamp(uv.y/.11,0.,1.)+aP)/8.);'); };
-    for (const t of types) t.m.plate.geometry.setAttribute('aP', new X3.InstancedBufferAttribute(new Float32Array(CAP), 1)); }
+    for (const t of types) { const a = new X3.InstancedBufferAttribute(new Float32Array(CAP), 1); for (const g of [t.G, t.lo]) g.plate.setAttribute('aP', a); } }
+  let near = true; // yaqindan to'liq model, uzoqdan yengili chiziladi
+  function carLod() { const k = V.level < 2 && cam.position.distanceTo(ctl.target) < (near ? 27 : 24); if (k !== near) { near = k; wheels[0].geometry = wheelG[k ? 0 : 1]; for (const t of types) for (const p in t.m) t.m[p].geometry = (k ? t.G : t.lo)[p]; } }
   const decal = (map, w, d, n, add, op) => { const g = new X3.PlaneGeometry(w, d); g.rotateX(-PI / 2); const m = inst(g, new X3.MeshBasicMaterial({ map, transparent: true, opacity: op, depthWrite: false, blending: add ? X3.AdditiveBlending : X3.NormalBlending, fog: false }), n, false); m.receiveShadow = false; m.renderOrder = add ? 3 : 1; return m; };
   const under = decal(blob, 5.4, 2.7, CAP, false, .75), beams = decal(beam, 9, 5, CAP, true, .5);
-  const PAL = [['#c4c5c2', 30], ['#7d8286', 17], ['#15171a', 14], ['#4a4f53', 12], ['#1d3a6b', 9], ['#861a1a', 7], ['#4c6250', 5], ['#a58c63', 6]]; const look = new Map();
+  const PAL = [['#d9dad8', 30], ['#7d8286', 17], ['#15171a', 14], ['#4a4f53', 12], ['#1d3a6b', 9], ['#6d0f12', 7], ['#4c6250', 5], ['#a58c63', 6]]; const look = new Map();
   const lookOf = (id, fuel) => { let l = look.get(id); if (!l) { const r = rng(id * 7919); r(); let u = r() * 100, c = PAL[0][0]; for (const [h, w] of PAL) { u -= w; if (u < 0) { c = h; break; } } const t = r(); l = { type: fuel === 'diesel' ? (t < .5 ? 3 : 2) : t < .5 ? 0 : t < .78 ? 1 : 2, color: new X3.Color(c) }; look.set(id, l); if (look.size > 400) look.delete(look.keys().next().value); } return l; };
   const q2 = new X3.Quaternion(), e1 = new X3.Euler(), one = new X3.Vector3(1, 1, 1), wS = new X3.Vector3(), m2 = new X3.Matrix4(), m3 = new X3.Matrix4(); let nCar = 0;
   /* Harakat hissi: tezlanishda kuzov tebranadi, burilishda old g'ildirak buriladi, to'xtaganda tormoz chirog'i yonadi */
@@ -6422,11 +6548,11 @@ vec3 lamps(vec3 n,vec3 rv,float gl){float a=floor((vWP.x-13.)/26.),s=0.;for(int 
     if (Math.abs(ds) > .004) d.w += (clamp(Math.atan(2.6 * da / ds), -.6, .6) - d.w) * q; d.p += (clamp(ac * .0035, -.03, .022) - d.p) * Math.min(1, run * 5); d.b += ((ac < -2 || stop && v < .4 ? 1 : 0) - d.b) * q; d.s = s; d.a = a; d.v += (v - d.v) * q; return d;
   }
   function wheel(q, r, ax, dz, s, w, width) { m2.compose(v3.set(ax, r, dz), q2.setFromEuler(e1.set(PI / 2, -s / r, 0, 'XYZ')), wS.set(r, width, r)); if (w) { m2.setPosition(0, 0, 0); m2.premultiply(m3.makeRotationY(-w)); m2.setPosition(ax, r, dz); } m3.multiplyMatrices(mw, m2); for (const o of wheels) o.setMatrixAt(q, m3); }
-  function putCar(id, fuel, x, z, a, s, d) {
+  function putCar(id, fuel, x, z, a, s, d, empty) {
     if (nCar >= CAP) return; const l = lookOf(id, fuel), T3 = types[l.type], i = T3.n++;
-    mw.compose(v3.set(x, 0, z), qt.setFromAxisAngle(YA, -a), one); mt.compose(v3.set(x, 0, z), qt.setFromEuler(e1.set(0, -a, d ? d.p : 0, 'YXZ')), one); for (const p in T3.m) T3.m[p].setMatrixAt(i, mt); T3.m.plate.geometry.attributes.aP.setX(i, id % 8); T3.m.paint.setColorAt(i, l.color); const r = T3.P.r, w = T3.P.key[4][1];
-    T3.P.ax.forEach((ax, j) => { for (const e of [1, -1]) wheel(nCar * 4 + j * 2 + (e > 0 ? 0 : 1), r, ax, e * (w - .078), s, j ? 0 : d ? d.w : 0, .33); });
-    const K = T3.P.key, br = d ? d.b : 0, ca = Math.cos(a), sa = Math.sin(a), lamp = (lx, ly, size, c, al) => { for (const e of [-1, 1]) { const lz = e * (lx > 0 ? K[0][1] : K.at(-1)[1]) * .92; life.fx.glow(x + ca * lx - sa * lz, ly, z + sa * lx + ca * lz, size, c, al); } }; T3.m.lampR.setColorAt(i, col.setRGB(1 + br * mix(7, 2.6, night), 1, 1)); if (br > .05 && night > .1 || night > .05) lamp(K.at(-1)[0] - .1, K.at(-1)[3] - .02, .7 + br * .5, RED, (br * .4 + .16) * night); if (night > .05) lamp(K[0][0] + .1, K[0][3] - .04, 1.2, HEAD, night * .55);
+    mw.compose(v3.set(x, 0, z), qt.setFromAxisAngle(YA, -a), one); mt.compose(v3.set(x, 0, z), qt.setFromEuler(e1.set(0, -a, d ? d.p : 0, 'YXZ')), one); for (const p in T3.m) T3.m[p].setMatrixAt(i, mt); T3.m.plate.geometry.attributes.aP.setX(i, id % 8); T3.m.paint.setColorAt(i, l.color); const r = T3.P.r, w = T3.P.w; if (!empty) drivers.setMatrixAt(nDrv++, m3.makeTranslation(T3.P.seat[0], T3.P.seat[1], -(T3.P.gh.w0 - .06) * .5).premultiply(mt));
+    T3.P.ax.forEach((ax, j) => { for (const e of [1, -1]) wheel(nCar * 4 + j * 2 + (e > 0 ? 0 : 1), r, ax, e * (w - .118), s, j ? 0 : d ? d.w : 0, .32); });
+    const A = T3.P.lf, Z = T3.P.lr, br = d ? d.b : 0, ca = Math.cos(a), sa = Math.sin(a), lamp = (lx, ly, size, c, al) => { for (const e of [-1, 1]) { const lz = e * (lx > 0 ? A : Z)[2]; life.fx.glow(x + ca * lx - sa * lz, ly, z + sa * lx + ca * lz, size, c, al); } }; T3.m.lampR.setColorAt(i, col.setRGB(1 + br * mix(7, 2.6, night), 1, 1)); if (br > .05 && night > .1 || night > .05) lamp(Z[0] - .06, Z[1], .7 + br * .5, RED, (br * .4 + .16) * night); if (night > .05) lamp(A[0] + .06, A[1], 1.2, HEAD, night * .55);
     mt.copy(mw); mt.setPosition(x, .03, z); under.setMatrixAt(nCar, mt); mt.setPosition(x + Math.cos(a) * 6.6, .05, z + Math.sin(a) * 6.6); beams.setMatrixAt(nCar, mt); nCar++;
   }
   const amb = Array.from({ length: 9 }, (_, i) => ({ id: 9e5 + i * 13, x: -125 + i * 31, v: i % 2 ? 13 : 9.5, z: i % 2 ? 42.2 : 45.8 })); // bir polosada tezlik bir xil, shuning uchun quvib yetmaydi
@@ -6514,11 +6640,12 @@ vec3 lamps(vec3 n,vec3 rv,float gl){float a=floor((vWP.x-13.)/26.),s=0.;for(int 
     gl.info.reset(); fr++; const goal = { clear: 0, cloud: .45, rain: 1 }[S.weather], run = S.speed && !S.pending && S.phase === 'play' ? dt * S.speed : 0; gloom = gloom < 0 ? goal : gloom + (goal - gloom) * Math.min(1, dt * .8); wetU.value = clamp((gloom - .5) * 2, 0, 1); wind.value += dt * (S.speed ? 1 + gloom * .8 : .4);
     rebuild(S); priceBoard(S); screens(S, dt); light(S); life.fx.begin(); life.fx.U.uL.value = mix(1, .32, night);
     FUEL_IDS.forEach((f, i) => { mt.makeScale(1, Math.max(.02, S.tanks[f].level / S.tanks[f].capacity), 1); mt.setPosition(50.02, 1.15, 3.6 + i * 4.9); dyn.bars.setMatrixAt(i, mt); }); dyn.bars.instanceMatrix.needsUpdate = true;
-    nCar = 0; for (const t of types) t.n = 0;
-    for (const c of S.cars) { const s = c.prevS + (c.s - c.prevS) * alpha; pathAt(c.path, s, po); if (c.rev) po.a += PI; if (c.x > 130) continue; const sg = c.rev ? -s : s; putCar(c.id, c.fuel, po.x, po.y, po.a, sg, feel(c.id, sg, po.a, run, c.state !== 'PARKED' && c.state !== 'WASHING' && c.state !== 'FUELING')); }
+    nCar = 0; for (const t of types) t.n = 0; nDrv = 0;
+    for (const c of S.cars) { const s = c.prevS + (c.s - c.prevS) * alpha; pathAt(c.path, s, po); if (c.rev) po.a += PI; if (c.x > 130) continue; const sg = c.rev ? -s : s; putCar(c.id, c.fuel, po.x, po.y, po.a, sg, feel(c.id, sg, po.a, run, c.state !== 'PARKED' && c.state !== 'WASHING' && c.state !== 'FUELING'), c.state === 'PARKED'); }
     for (const a of amb) { a.x += a.v * dt * (S.speed ? Math.min(S.speed, 2) : 0); if (a.x > 150) { a.x -= 279; a.id++; } putCar(a.id, 'ai95', a.x, a.z, 0, a.x); }
     if (fr % 300 === 0) for (const [k, d] of dynC) if (d.fr !== fr) dynC.delete(k);
     moveTruck(S, run * CONFIG.MIN_PER_REAL_SEC); let nW = nCar * 4; if (truck.visible) { truck.updateMatrixWorld(); mw.copy(truck.matrixWorld); for (const [j, ax] of TRUCK_AX.entries()) for (const e of [1, -1]) wheel(nW++, .5, ax, e * .98, tk.d.s, j ? 0 : tk.d.w, .36); }
+    carLod(); drivers.count = nDrv; drivers.visible = nDrv > 0; drivers.instanceMatrix.needsUpdate = true;
     for (const t of types) for (const p in t.m) { const m = t.m[p]; m.visible = t.n > 0; m.count = t.n; m.instanceMatrix.needsUpdate = true; if ((p === 'paint' || p === 'lampR') && m.instanceColor) m.instanceColor.needsUpdate = true; if (p === 'plate') m.geometry.attributes.aP.needsUpdate = true; }
     for (const o of wheels) { o.count = nW; o.instanceMatrix.needsUpdate = true; } for (const o of [under, beams]) { o.count = nCar; o.instanceMatrix.needsUpdate = true; }
     life.update(S, run, dt, truck.visible ? tk.t >= 16 && tk.t < 26 ? 'stop' : 'go' : ''); moveDoors(run);
