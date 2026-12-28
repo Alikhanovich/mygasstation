@@ -37,7 +37,7 @@ function play(seed, days, { ratio = 1, disc = 0, invest = true } = {}) {
       }
       step(S);
     }
-    sum += S.history.at(-1).netProfit / 1e6;
+    sum += S.history.at(-1).trade / 1e6;
     if (S.phase === 'over') return { sum, over: true, full, days: S.history }; Simulation.nextDay(S);
   }
   return { sum, over: false, full, days: S.history };
@@ -156,8 +156,14 @@ else {
     },
     'sof foyda va balans mos'() {
       const S = rich(2); S.staff.supplier = 0; Economy.growBranch(S, 0); Economy.takeLoan(S, 5e6); const b = S.balance - S.stats.bonus; endDay(S); const s = S.summary;
-      assert(Math.abs(s.profit - (s.revenue - s.cogs + s.shop + s.cafe + s.wash + s.branch + s.bonus - s.fees - s.ads - s.salary - s.interest)) < 1e-2); assert(s.branch > 0); assert.equal(s.interest, 75000);
+      assert(Math.abs(s.trade - (s.revenue - s.cogs + s.shop + s.cafe + s.wash + s.branch + s.bonus - s.fees - s.ads - s.salary - s.interest)) < 1e-2); assert(s.branch > 0); assert.equal(s.interest, 75000);
       assert(Math.abs(S.balance - (b + s.revenue + s.shop + s.cafe + s.wash + s.branch + s.bonus - s.fees - s.salary - s.interest)) < 1e-2);
+    },
+    "ertalabki pul + sof foyda + kredit = balans, hamma xarid ayriladi"() {
+      const S = GameState.create(8); S.xp = 5000; S.balance = 9e8; const start = S.balance;
+      Economy.buyPump(S); Economy.upgradeTank(S, 'ai92'); Economy.buildUp(S, 'shop'); Economy.growBranch(S, 0); Economy.hire(S, 'supplier'); Economy.startAd(S, 'internet'); Economy.orderFuel(S, 'ai95', 100); Economy.takeLoan(S, 5e6); Economy.repay(S, 1e6); Economy.fee(S, 3e5);
+      endDay(S); const s = S.summary; assert(s.invest > 0 && s.hire > 0 && s.fuel > 0 && s.ads > 0);
+      assert(Math.abs(s.start - start) < 1, `${s.start} ${start}`); assert(Math.abs(start + s.profit + 4e6 - S.balance) < 1); assert(s.profit < s.trade);
     },
     "daraja cheksiz: jadvaldan keyin ham o'sadi, har biri ko'proq tajriba so'raydi va mukofot beradi"() {
       const S = GameState.create(1), X = CONFIG.LEVEL_XP; for (let l = 1; l <= X.length; l++) assert.equal(Economy.xpFor(l), X[l - 1]);
@@ -198,7 +204,7 @@ else {
   let bad = 0; const say = (ok, n) => { if (!ok) bad++; console.log(ok ? 'OK  ' : 'XATO', n); };
   for (const [n, f] of Object.entries(T)) try { f(); say(true, n); } catch (e) { say(false, n + '\n     ' + e.message); }
   await runs; const avg = n => R[n].reduce((s, x) => s + x.sum, 0) / R[n].length, day = (d, k) => R.base.reduce((s, x) => s + x.days[d - 1][k], 0) / 4;
-  for (const d of [1, 2, 3, 5, 10, 15, 20, 26]) console.log(`     ${d}-kun: mijoz ${day(d, 'served').toFixed(0)}, yo'qotilgan ${day(d, 'lost').toFixed(0)}, foyda ${(day(d, 'netProfit') / 1e6).toFixed(1)} mln, obro' ${day(d, 'reputation').toFixed(0)}`);
+  for (const d of [1, 2, 3, 5, 10, 15, 20, 26]) console.log(`     ${d}-kun: mijoz ${day(d, 'served').toFixed(0)}, yo'qotilgan ${day(d, 'lost').toFixed(0)}, foyda ${(day(d, 'trade') / 1e6).toFixed(1)} mln, obro' ${day(d, 'reputation').toFixed(0)}`);
   const full = R.base.map(x => x.full); say(full.every(f => f >= 14 && f <= 26), `hammasi qurilgan kun: ${full}`); say(R.base.every(x => !x.over), "bozor narxida bankrotlik yo'q");
   say(avg('base') > avg('cheap') && avg('base') > avg('dear') && avg('base') > avg('gouge') * 5, `bozor narxi eng foydali: ${avg('base').toFixed(0)} mln > 0.9x ${avg('cheap').toFixed(0)}, 1.15x ${avg('dear').toFixed(0)}, 1.3x ${avg('gouge').toFixed(0)}`);
   say(avg('disc10') > avg('base') * .7 && avg('disc10') < avg('base') * 1.15, `doimiy −10% chegirma: ${avg('disc10').toFixed(0)} mln`); say(avg('lazy') < avg('base') * .5, `hech narsa qurmaslik: ${avg('lazy').toFixed(0)} mln`);

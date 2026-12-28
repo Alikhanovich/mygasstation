@@ -109,7 +109,7 @@ dialog::backdrop{background:rgba(6,9,16,.62)}
 .tbl{display:grid;grid-template-columns:1fr auto;gap:9px 14px}
 .tbl dd{text-align:right;font-weight:700;margin:0}
 .tbl .sum{border-top:1px solid var(--line);padding-top:10px;font-size:20px;font-weight:800}
-#ask,#day{margin:auto;border-radius:18px;width:min(92vw,400px)}
+#ask,#day{margin:auto;overflow-y:auto;max-height:calc(100dvh - 20px);border-radius:18px;width:min(92vw,400px)}
 #ask form,#day form{padding:20px}
 #ask p{font-size:16px;font-weight:600}
 #ask h2{font-size:20px;font-weight:800;margin-bottom:8px}
@@ -272,7 +272,7 @@ const LANE = makePath([[LAYOUT.FAR, LAYOUT.LANE_Y], [LAYOUT.ENTRY_X, LAYOUT.LANE
 
 /* ===== GameState ===== */
 const GameState = {
-  newStats: rep => ({ served: 0, lost: 0, revenue: 0, cogs: 0, shop: 0, cafe: 0, wash: 0, branch: 0, bonus: 0, fees: 0, ads: 0, nshop: 0, ncafe: 0, nwash: 0, ai92: 0, ai95: 0, ai98: 0, diesel: 0, repStart: rep }),
+  newStats: rep => ({ served: 0, lost: 0, revenue: 0, cogs: 0, shop: 0, cafe: 0, wash: 0, branch: 0, bonus: 0, fees: 0, ads: 0, fuel: 0, invest: 0, hire: 0, borrow: 0, repaid: 0, nshop: 0, ncafe: 0, nwash: 0, ai92: 0, ai95: 0, ai98: 0, diesel: 0, repStart: rep }),
   pump: id => ({ id, busy: false, carId: 0, downUntil: 0 }),
   create(seed, settings) {
     const C = CONFIG, tanks = {}, market = {};
@@ -315,7 +315,7 @@ const GameState = {
       }
       S.deliveries = o.deliveries.filter(d => FUEL_IDS.includes(d.fuel)).map(d => ({ fuel: d.fuel, liters: num(d.liters, 0, 1e5), unit: v1 ? C.FUELS[d.fuel].cost : num(d.unit, 0, 1e5), day: num(d.day, 1, 1e6), minutes: num(d.minutes, C.DAY_START_MIN, C.DAY_END_MIN) }));
       S.loan.principal = num(o.loan.principal, 0, C.LOAN_LIMIT);
-      S.history = o.history.map(h => ({ day: num(h.day, 1, 1e6), served: num(h.served, 0, 1e9), lost: num(h.lost, 0, 1e9), netProfit: num(h.netProfit, -1e15, 1e15), reputation: num(h.reputation, 0, 100) }));
+      S.history = o.history.map(h => ({ day: num(h.day, 1, 1e6), served: num(h.served, 0, 1e9), lost: num(h.lost, 0, 1e9), netProfit: num(h.netProfit, -1e15, 1e15), trade: num(h.trade ?? h.netProfit, -1e15, 1e15), reputation: num(h.reputation, 0, 100) }));
       for (const k in S.stats) S.stats[k] = o.stats[k] === undefined ? 0 : num(o.stats[k], 0, 1e15);
       if (v1) S.staff.operator = Math.min(o.staff.length, S.pumps.length);
       else {
@@ -363,6 +363,9 @@ const Economy = {
   salary: S => STAFF_IDS.reduce((a, r) => a + S.staff[r] * CONFIG.STAFF[r].salary, 0),
   interest: S => S.loan.principal * CONFIG.LOAN_INTEREST,
   fixed(S) { return this.salary(S) + this.interest(S); },
+  /* Kun davomida cho'ntakda qolgan pul: hamma xarid va xarajat ayrilgan. Ertalabki pul + shu (+ kredit) = balans */
+  netToday(S) { const t = S.stats; return t.revenue + t.shop + t.cafe + t.wash + t.branch + t.bonus - t.fees - t.ads - t.fuel - t.invest - t.hire - this.fixed(S); },
+  /* Savdo foydasi: faqat sotilgan yoqilg'i tannarxi ayriladi, qurilish kirmaydi. Vazifalar shunga qaraydi */
   profitToday(S) { const t = S.stats; return t.revenue - t.cogs + t.shop + t.cafe + t.wash + t.branch + t.bonus - t.fees - t.ads - this.fixed(S); },
   why: {
     order: (S, f, l) => l <= 0 || l > Economy.room(S, f) ? 'full' : S.balance < l * Economy.unitCost(S, f) ? 'money' : null,
@@ -386,19 +389,20 @@ const Economy = {
     const w = this.why.order(S, f, l); if (w) return w;
     const unit = this.unitCost(S, f) * (1 - off); let day = S.clock.day, minutes = S.clock.minutes + CONFIG.DELIVERY_MIN;
     if (minutes > CONFIG.DAY_END_MIN) { day++; minutes += CONFIG.DAY_START_MIN - CONFIG.DAY_END_MIN; }
-    S.balance -= l * unit; S.deliveries.push({ fuel: f, liters: l, unit, day, minutes });
+    S.balance -= l * unit; S.stats.fuel += l * unit; S.deliveries.push({ fuel: f, liters: l, unit, day, minutes });
     return null;
   },
-  buyPump(S) { const w = this.why.pump(S); if (!w) { S.balance -= this.pumpCost(S); S.pumps.push(GameState.pump(S.pumps.length)); } return w; },
-  upgradeTank(S, f) { const w = this.why.tank(S, f), t = S.tanks[f]; if (!w) { S.balance -= this.tankCost(S, f); t.upgrades++; t.capacity += CONFIG.TANK_STEP; } return w; },
-  buildUp(S, b) { const w = this.why.build(S, b); if (!w) { S.balance -= this.buildCost(S, b); S.build[b]++; } return w; },
-  growBranch(S, i) { const w = this.why.branch(S, i); if (!w) { S.balance -= this.branchCost(S, i); if (S.branches[i]) S.branches[i].level++; else S.branches.push({ level: 1, off: 0, k: 1 }); Goals.check(S); } return w; },
-  hire(S, r) { const w = this.why.hire(S, r); if (!w) { S.balance -= CONFIG.STAFF[r].hire; S.staff[r]++; } return w; },
+  buyPump(S) { const w = this.why.pump(S); if (!w) { this.invest(S, this.pumpCost(S)); S.pumps.push(GameState.pump(S.pumps.length)); } return w; },
+  upgradeTank(S, f) { const w = this.why.tank(S, f), t = S.tanks[f]; if (!w) { this.invest(S, this.tankCost(S, f)); t.upgrades++; t.capacity += CONFIG.TANK_STEP; } return w; },
+  buildUp(S, b) { const w = this.why.build(S, b); if (!w) { this.invest(S, this.buildCost(S, b)); S.build[b]++; } return w; },
+  growBranch(S, i) { const w = this.why.branch(S, i); if (!w) { this.invest(S, this.branchCost(S, i)); if (S.branches[i]) S.branches[i].level++; else S.branches.push({ level: 1, off: 0, k: 1 }); Goals.check(S); } return w; },
+  hire(S, r) { const w = this.why.hire(S, r); if (!w) { S.balance -= CONFIG.STAFF[r].hire; S.stats.hire += CONFIG.STAFF[r].hire; S.staff[r]++; } return w; },
   fire(S, r) { const w = this.why.fire(S, r); if (!w) S.staff[r]--; return w; },
   startAd(S, id) { const w = this.why.ad(S, id), A = CONFIG.ADS[id]; if (!w) { S.balance -= A.cost; S.stats.ads += A.cost; S.ad = { id, left: A.days * (CONFIG.DAY_END_MIN - CONFIG.DAY_START_MIN) }; } return w; },
-  takeLoan(S, a) { const w = this.why.loan(S, a); if (!w) { S.loan.principal += a; S.balance += a; } return w; },
-  repay(S, a) { const w = this.why.repay(S, a); if (!w) { S.loan.principal -= a; S.balance -= a; } return w; },
+  takeLoan(S, a) { const w = this.why.loan(S, a); if (!w) { S.loan.principal += a; S.balance += a; S.stats.borrow += a; } return w; },
+  repay(S, a) { const w = this.why.repay(S, a); if (!w) { S.loan.principal -= a; S.balance -= a; S.stats.repaid += a; } return w; },
   bonus(S, a) { S.balance += a; S.stats.bonus += a; },
+  invest(S, a) { S.balance -= a; S.stats.invest += a; },
   fee(S, a) { S.balance -= a; S.stats.fees += a; },
   /* Yoqilg'ini mashinasiz sotish yoki berish: ulgurji xaridor va bloger */
   sellBulk(S, f, l, price) { const t = S.tanks[f]; t.level -= l; S.balance += l * price; S.stats.revenue += l * price; S.stats.cogs += l * t.avg; S.stats[f] += l; },
@@ -421,7 +425,7 @@ const Quests = {
   value: { serve: S => S.stats.served, liters: (S, q) => S.stats[q.fuel], fewlost: S => S.stats.lost, profit: S => Economy.profitToday(S), shop: S => S.stats.nshop, cafe: S => S.stats.ncafe, wash: S => S.stats.nwash },
   roll(S) {
     const h = S.history.at(-1), n = h ? Math.max(20, h.served) : 40, pool = [], up = (v, k) => Math.ceil(v / k) * k, fuel = FUEL_IDS[Simulation.rnd(S) * 4 | 0];
-    pool.push({ type: 'serve', goal: up(n * 1.1, 5) }, { type: 'liters', fuel, goal: up(n * 32 * CONFIG.FUEL_WEIGHTS[fuel] * 1.1, 50) }, { type: 'fewlost', goal: Math.max(4, Math.round(n * .06)) }, { type: 'profit', goal: up(Math.max(2e6, h ? h.netProfit * 1.1 : 0), 5e5) });
+    pool.push({ type: 'serve', goal: up(n * 1.1, 5) }, { type: 'liters', fuel, goal: up(n * 32 * CONFIG.FUEL_WEIGHTS[fuel] * 1.1, 50) }, { type: 'fewlost', goal: Math.max(4, Math.round(n * .06)) }, { type: 'profit', goal: up(Math.max(2e6, h ? h.trade * 1.1 : 0), 5e5) });
     for (const b of BUILD_IDS) if (S.build[b]) pool.push({ type: b, goal: up(n * CONFIG.BUILD[b].share[S.build[b] - 1] * .7, 2) });
     S.quests = [];
     while (S.quests.length < 3) { const q = pool.splice(Simulation.rnd(S) * pool.length | 0, 1)[0]; S.quests.push({ ...q, reward: CONFIG.QUEST_BASE + CONFIG.QUEST_PER_LEVEL * Economy.level(S), done: false }); }
@@ -709,12 +713,12 @@ const Simulation = {
   endDay(S) {
     const C = CONFIG, t = S.stats; Quests.check(S, true);
     t.branch = S.branches.reduce((a, _, i) => a + Economy.branchIncome(S, i), 0); S.balance += t.branch; Goals.closeDay(S);
-    const salary = Economy.salary(S), interest = Economy.interest(S), profit = Economy.profitToday(S);
+    const salary = Economy.salary(S), interest = Economy.interest(S), profit = Economy.netToday(S), trade = Economy.profitToday(S);
     S.balance -= salary + interest;
     S.reputation -= C.REP_DRIFT * (S.reputation - C.REP_MEAN);
     S.negativeDays = S.balance < 0 ? S.negativeDays + 1 : 0;
-    S.history.push({ day: S.clock.day, served: t.served, lost: t.lost, netProfit: profit, reputation: S.reputation });
-    S.summary = { ...t, day: S.clock.day, salary, interest, profit, repChange: S.reputation - t.repStart, balance: S.balance, negativeDays: S.negativeDays, quests: S.quests.filter(q => q.done).length };
+    S.history.push({ day: S.clock.day, served: t.served, lost: t.lost, netProfit: profit, trade, reputation: S.reputation });
+    S.summary = { ...t, day: S.clock.day, salary, interest, profit, trade, start: S.balance - profit - t.borrow + t.repaid, repChange: S.reputation - t.repStart, balance: S.balance, negativeDays: S.negativeDays, quests: S.quests.filter(q => q.done).length };
     S.phase = S.negativeDays >= C.BANKRUPT_DAYS ? 'over' : 'summary';
     this.emit('dayEnd');
   },
@@ -5807,7 +5811,7 @@ const T = (o => { const f = v => typeof v === 'string' ? v.replaceAll("'", '’'
   weather: { clear: "Ochiq havo", cloud: "Bulutli", rain: "Yomg'ir" }, rainTip: "Bugun yomg'ir: kafega ko'p kirishadi, moyka bo'sh", afterRain: "Yomg'irdan keyin mashinalar iflos: moykaga talab katta",
   cities: { 0: "Samarqand", 1: "Buxoro", 2: "Andijon", 3: "Namangan", 4: "Farg'ona", 5: "Qarshi", 6: "Navoiy", 7: "Urganch" }, network: "Filiallar daromadi", netSub: "Kun yakunida balansga tushadi. Asosiy zapravka obro'si qancha baland bo'lsa, filiallar shuncha ko'p topadi.", openBranch: "Filial ochish", branchOff: "Ishlamayapti, qoldi", topBranch: "bosqich", income: "Daromad", after: "keyin",
   g: { served: "Mijozga xizmat ko'rsatish", liters: "Yoqilg'i sotish, litr", revenue: "Umumiy tushum", shop: "Do'kon mijozlari", cafe: "Kafe mijozlari", wash: "Yuvilgan mashinalar", quests: "Bajarilgan vazifalar", days: "Ishlangan kunlar", clean: "Kam yo'qotishli kunlar", branches: "Filial bosqichlari" }, goalSub: "Har bosqichdan keyin yangisi ochiladi: yutuqlar tugamaydi", goalDone: "Yutuq", stage: "bosqich",
-  q: { serve: "Mijozga xizmat ko'rsating", liters: "litr soting", fewlost: "Yo'qotilgan mijoz oshmasin", profit: "Sof foyda oling", shop: "Do'konga mijoz kirsin", cafe: "Kafega mijoz kirsin", wash: "Mashina yuving" },
+  q: { serve: "Mijozga xizmat ko'rsating", liters: "litr soting", fewlost: "Yo'qotilgan mijoz oshmasin", profit: "Savdodan foyda oling (qurilish hisobga kirmaydi)", shop: "Do'konga mijoz kirsin", cafe: "Kafega mijoz kirsin", wash: "Mashina yuving" },
   repairing: "Ta'mir", left: "ketdi", fixed: "Kolonka tuzatildi", bonus: "Mukofot va bonus", fees: "Ta'mir va jarima", adsCost: "Reklama",
   ev: {
     breakdown: { t: "Kolonka buzildi", x: "-kolonka ishlamay qoldi. Usta chaqiramizmi?", a: "Usta chaqirish", b: "O'zimiz tuzatamiz", bs: "4 soat ishlamaydi" },
@@ -5818,7 +5822,7 @@ const T = (o => { const f = v => typeof v === 'string' ? v.replaceAll("'", '’'
     branch: { t: "Filialda nosozlik", x: "filialida uskuna buzildi. Ta'mirlaymizmi?", a: "Ta'mirlash", b: "Kutib turish", bs: "3 kun daromadsiz" },
     blogger: { t: "Bloger keldi", x: "40 litr AI-95 ni tekinga so'rayapti. Evaziga zapravkani maqtaydi: obro' +7, 4 soat mijoz +30%.", a: "Berish", b: "Rad etish", bs: "obro' −1" },
   },
-  served: "Xizmat ko'rsatilgan", lost: "Yo'qotilgan", revenue: "Daromad", cogs: "Yoqilg'i tannarxi", interest: "Kredit foizi", net: "Sof foyda",
+  served: "Xizmat ko'rsatilgan", lost: "Yo'qotilgan", revenue: "Daromad", fuelBuy: "Yoqilg'i xaridi", invest: "Qurilish va filial", hireCost: "Xodim yollash", start: "Ertalabki pul", loanDay: "Kredit", interest: "Kredit foizi", net: "Sof foyda",
   debt: "Qarz", limit: "Kredit limiti", perDayInt: "Kunlik foiz", take: "Kredit olish", repay: "Qaytarish", all: "Hammasi",
   yes: "Tasdiqlash", no: "Bekor qilish", confirm: "Tasdiqlash", sum: "Summa",
   dayEnd: "Kun yakuni", nextDay: "Keyingi kun", repCh: "Obro' o'zgarishi", negWarn: "Balans manfiy. Ketma-ket 3 kun shunday bo'lsa, o'yin tugaydi:",
@@ -6709,7 +6713,7 @@ const UI = {
   },
   set(el, v) { if (el.textContent !== v) el.textContent = v; },
   tick(S, dt) {
-    const m = S.clock.minutes, rush = Simulation.isRush(m), p = Economy.profitToday(S);
+    const m = S.clock.minutes, rush = Simulation.isRush(m), p = Economy.netToday(S);
     if (this.shownBal === null) this.shownBal = S.balance;
     const gap = S.balance - this.shownBal; this.shownBal = Math.abs(gap) < 500 || reduced.matches ? S.balance : this.shownBal + gap * Math.min(1, dt * 7);
     this.set($('h-day'), `${T.day} ${S.clock.day}`); this.set($('h-clk'), hhmm(m)); const cw = $('h-clk-w'); cw.classList.toggle('mid', rush); if (cw.dataset.w !== S.weather) { cw.dataset.w = S.weather; cw.title = T.weather[S.weather]; cw.querySelector('path').setAttribute('d', ICONS[S.weather]); }
@@ -6766,11 +6770,11 @@ const UI = {
       S.quests.map(q => { const v = Quests.value[q.type](S, q), money = q.type === 'profit', sh = n => money ? short(n) : fmt(n); return `<div class="row"><div class="line"><b>${q.type === 'liters' ? F[q.fuel].name + ': ' : ''}${T.q[q.type]}</b><span class="${q.done ? 'note pos' : 'sub'}">${q.done ? '✓ ' + T.doneQ : `${sh(q.type === 'fewlost' ? v : Math.max(0, v))} / ${sh(q.goal)}`}</span></div>${meter(q.done ? 1 : v / q.goal, q.done ? 'var(--good)' : q.type === 'fewlost' ? 'var(--warn)' : 'var(--accent)')}<div class="sub">${T.reward}: ${short(q.reward)}, +${CONFIG.QUEST_XP} ${T.xp}</div></div>`; }).join(''); },
     goals: S => `<div class="sub">${T.goalSub}</div>` + GOAL_IDS.map(id => { const t = Goals.tier(S, id), v = Goals.value(S, id), g = Goals.goal(id, t), sh = id === 'revenue' ? short : fmt; return `<div class="row"><div class="line"><b>${T.g[id]}</b><span class="gold">${t ? '★ ' + t : ''}</span></div>${meter(v / g, 'var(--accent)')}<div class="line sub"><span>${sh(v)} / ${sh(g)}</span><span>${T.reward}: ${short(Goals.reward(t))}</span></div></div>`; }).join(''),
     branches: S => { const all = S.branches.reduce((a, _, i) => a + (S.branches[i].off ? 0 : Economy.branchFull(S, i)), 0), n = Math.min(CONFIG.BRANCH.count, S.branches.length + 1); return `<div class="row"><div class="line"><b class="big">${T.network}</b><b class="pos">+${short(all)}${T.perDay}</b></div><div class="sub">${T.netSub}</div></div>` + Array.from({ length: n }, (_, i) => { const b = S.branches[i], w = Economy.why.branch(S, i), l = b ? b.level : 0, inc = k => short(CONFIG.BRANCH.income * CONFIG.BRANCH.incomeScale ** i * k * Economy.perk(S) * (.3 + S.reputation / 100)); return `<div class="row line"><div><b>${T.cities[i]}</b><div class="sub">${b ? `${l}-${T.stage}. ${T.income}: ${inc(l)}${T.perDay}, ${T.after} ${inc(l + 1)}` : `${T.income}: ${inc(1)}${T.perDay}`}</div>${b?.off ? `<div class="note neg">${T.branchOff} ${b.off} ${T.dayShort}</div>` : ''}</div><div class="side">${btn('branch:' + i, b ? T.grow : T.openBranch, short(Economy.branchCost(S, i)), w, 'main')}</div></div>`; }).reverse().join(''); },
-    report: S => UI.table([[`${T.served} / ${T.lost.toLowerCase()}`, `${S.stats.served} / ${S.stats.lost}`], ...UI.money({ ...S.stats, salary: Economy.salary(S), interest: Economy.interest(S) }), [T.net, short(Economy.profitToday(S)), Economy.profitToday(S)]]),
+    report: S => UI.table([[`${T.served} / ${T.lost.toLowerCase()}`, `${S.stats.served} / ${S.stats.lost}`], ...UI.money({ ...S.stats, salary: Economy.salary(S), interest: Economy.interest(S) }), [T.net, short(Economy.netToday(S)), Economy.netToday(S)]]),
     bank: S => `<div class="row">${UI.table([[T.debt, short(S.loan.principal)], [T.limit, short(CONFIG.LOAN_LIMIT)], [`${T.perDayInt} (1,5%)`, short(Economy.interest(S))]])}</div><div class="row"><b>${T.take}</b><div class="btns">${CONFIG.LOAN_STEPS.map(a => btn(`loan:${a}`, '+' + short(a), `+${short(a * CONFIG.LOAN_INTEREST)}${T.perDay}`, Economy.why.loan(S, a))).join('')}</div></div><div class="row"><b>${T.repay}</b><div class="btns">${CONFIG.LOAN_STEPS.map(a => btn(`repay:${a}`, short(a), '', Economy.why.repay(S, a))).join('')}${btn('repay:all', T.all, short(S.loan.principal), Economy.why.repay(S, S.loan.principal))}</div></div>`,
   },
   /* Pul qatorlari: nol bo'lganlari yashiriladi */
-  money: t => [[T.revenue, t.revenue], [T.cogs, -t.cogs], [T.shop, t.shop], [T.cafe, t.cafe], [T.wash, t.wash], [T.branches, t.branch], [T.bonus, t.bonus], [T.adsCost, -t.ads], [T.fees, -t.fees], [T.salary, -t.salary], [T.interest, -t.interest]].filter((x, i) => i < 2 || x[1]).map(([a, b]) => [a, short(b)]),
+  money: t => [[T.revenue, t.revenue], [T.fuelBuy, -t.fuel], [T.shop, t.shop], [T.cafe, t.cafe], [T.wash, t.wash], [T.branches, t.branch], [T.bonus, t.bonus], [T.adsCost, -t.ads], [T.fees, -t.fees], [T.invest, -t.invest], [T.hireCost, -t.hire], [T.salary, -t.salary], [T.interest, -t.interest]].filter((x, i) => i < 2 || x[1]).map(([a, b]) => [a, short(b)]),
   table: rows => `<dl class="tbl">${rows.map(([a, b, v]) => `<dt class="${v === undefined ? '' : 'sum'}">${a}</dt><dd class="${v === undefined ? '' : 'sum ' + (v >= 0 ? 'pos' : 'neg')}">${b}</dd>`).join('')}</dl>`,
   dayDialog(S) {
     const s = S.summary, over = S.phase === 'over', d = $('day');
@@ -6779,12 +6783,12 @@ const UI = {
       const best = S.history.reduce((a, b) => b.netProfit > a.netProfit ? b : a);
       body = `<h2 id="dtitle">${T.over}</h2><p class="sub">${T.overSub}</p><div style="margin-top:14px">${this.table([[T.days, fmt(S.history.length)], [T.served, fmt(S.history.reduce((a, h) => a + h.served, 0))], [T.best, `${T.day} ${best.day}: ${short(best.netProfit)}`], [T.balance, short(s.balance), s.balance]])}</div>`;
     } else {
-      body = `<h2 id="dtitle">${T.day} ${s.day}: ${T.dayEnd.toLowerCase()}</h2>${this.table([...this.money(s), [T.net, `<span id="d-net">${short(s.profit)}</span>`, s.profit], [`${T.served} / ${T.lost.toLowerCase()}`, `${s.served} / ${s.lost}`], [T.quests, `${s.quests} / 3`], [T.repCh, `${s.repChange > 0 ? '+' : ''}${s.repChange.toFixed(1).replace('.', ',').replace('-', '−')}`], [T.balance, short(s.balance)]])}`;
+      body = `<h2 id="dtitle">${T.day} ${s.day}: ${T.dayEnd.toLowerCase()}</h2>${this.table([...this.money(s), [T.net, `<span id="d-net">${short(s.profit)}</span>`, s.profit], [T.start, short(s.start)], ...(s.borrow - s.repaid ? [[T.loanDay, short(s.borrow - s.repaid)]] : []), [T.balance, short(s.balance), s.balance], [`${T.served} / ${T.lost.toLowerCase()}`, `${s.served} / ${s.lost}`], [T.quests, `${s.quests} / 3`], [T.repCh, `${s.repChange > 0 ? '+' : ''}${s.repChange.toFixed(1).replace('.', ',').replace('-', '−')}`]])}`;
       if (s.negativeDays) body += `<div class="alertbox">⚠ ${T.negWarn} ${s.negativeDays}/${CONFIG.BANKRUPT_DAYS}</div>`;
     }
     d.innerHTML = `<form method="dialog">${body}<div class="btns"><button class="btn main" autofocus>${over ? T.again : T.nextDay}</button></div></form>`;
     d.onclose = () => over ? Game.toIntro() : Game.nextDay(); d.showModal();
-    if (over) Sound.play('lose'); else if (s.profit > 0) { Sound.play('win'); Renderer.fx.confetti(); this.countUp($('d-net'), s.profit); } else Sound.play('lose');
+    if (over) Sound.play('lose'); else if (s.trade > 0) { Sound.play('win'); Renderer.fx.confetti(); if (s.profit > 0) this.countUp($('d-net'), s.profit); } else Sound.play('lose');
   },
   /* Hodisa oynasi: tanlov qilinmaguncha o'yin kutadi. Esc = oxirgi tanlov */
   event(S) {
