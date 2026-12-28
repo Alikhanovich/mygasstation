@@ -5780,7 +5780,7 @@ const T = (o => { const f = v => typeof v === 'string' ? v.replaceAll("'", '’'
   ordered: "Buyurtma berildi, 1 soatda keladi", arrived: "yetib keldi", empty: "tugadi! Mijozlar ketyapti", rush: "Tirband soat: mijoz 2 barobar ko'p", closed: "Zapravka yopildi, kun yakunlanmoqda",
   saveBad: "Saqlangan o'yin buzilgan, yangisi boshlandi", noStore: "Brauzer saqlashga ruxsat bermadi: o'yin saqlanmaydi",
   why: { prev: "Avval oldingisini oching", need_shop: "Avval do'kon quring", need_wash: "Avval avtoyuvish quring", adon: "Reklama ketyapti", lvl: "-darajada", money: "Pul yetmaydi", full: "Bakda joy yo'q", max: "MAKS", limit: "Limitdan oshadi", nopump: "Avval kolonka oling", none: "Yo'q", less: "Qarz kamroq" },
-  tour1: "Mashinalar o'zi keladi va yoqilg'i oladi. Bak kamaysa, To'ldirish orqali buyurtma bering: 1 soatda yetib keladi.", tour2: "Narxlarda narx belgilang: arzon bo'lsa mijoz ko'p, qimmat bo'lsa kam.", tour3: "Vazifalarni bajaring: mukofot va daraja beradi. Daraja oshsa, do'kon, avtoyuvish va kafe ochiladi. Sahnani barmoq bilan aylantirish va kattalashtirish mumkin.",
+  tour1: "Mashinalar o'zi keladi va yoqilg'i oladi. Bak kamaysa, To'ldirish orqali buyurtma bering: 1 soatda yetib keladi.", tour2: "Narxlarda narx belgilang: arzon bo'lsa mijoz ko'p, qimmat bo'lsa kam.", tour3: "Vazifalarni bajaring: mukofot va daraja beradi. Daraja oshsa, do'kon, avtoyuvish va kafe ochiladi. Sahnani surib yuring: ikki barmoq yoki sichqonchaning o'ng tugmasi aylantiradi, ikki marta bossangiz o'sha joyga boradi.",
   skip: "O'tkazib yuborish", next: "Keyingi", go: "Boshladik",
 });
 const group = n => String(Math.round(Math.abs(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
@@ -6590,7 +6590,19 @@ vec3 lamps(vec3 n,vec3 rv,float gl){float a=floor((vWP.x-13.)/26.),s=0.;for(int 
   }
 
   /* --- Kamera --- */
-  const ctl = new X3.OrbitControls(cam, ov); Object.assign(ctl, { enableDamping: true, dampingFactor: .09, minPolarAngle: .35, maxPolarAngle: 1.42, minDistance: 9, maxDistance: 190, screenSpacePanning: false, rotateSpeed: .55, zoomSpeed: .8 }); ctl.addEventListener('start', () => { V.touched = true; });
+  const ctl = new X3.OrbitControls(cam, ov); Object.assign(ctl, { enableDamping: true, dampingFactor: .09, minPolarAngle: .35, maxPolarAngle: 1.42, minDistance: 9, maxDistance: 190, screenSpacePanning: false, rotateSpeed: .55, zoomSpeed: .8, zoomToCursor: true, mouseButtons: { LEFT: 2, MIDDLE: 1, RIGHT: 0 }, touches: { ONE: 1, TWO: 3 } }); ctl.addEventListener('start', () => { V.touched = true; fly = null; });
+  /* Xaritadagidek: chap tugma yoki bir barmoq suradi, o'ng tugma yoki ikki barmoq aylantiradi, ikki marta bosilgan joyga uchib boradi. WASD va strelkalar yuradi, Q/E aylantiradi */
+  const keys = new Set(), AREA = [-34, 62, -14, 52], vf = new X3.Vector3(), YU = new X3.Vector3(0, 1, 0); let fly = null;
+  const shift = (x, z) => { ctl.target.x += x; ctl.target.z += z; cam.position.x += x; cam.position.z += z; };
+  function roam(dt) {
+    const h = (a, b) => (keys.has(a) || keys.has(b) ? 1 : 0), f = h('KeyW', 'ArrowUp') - h('KeyS', 'ArrowDown'), r = h('KeyD', 'ArrowRight') - h('KeyA', 'ArrowLeft'), q = h('KeyE') - h('KeyQ');
+    if (f || r || q) { V.touched = true; fly = null; }
+    if (f || r) { vf.subVectors(ctl.target, cam.position); const k = dt * vf.length() * .55 / Math.hypot(f, r) / (Math.hypot(vf.x, vf.z) || 1), x = vf.x * k, z = vf.z * k; shift(x * f - z * r, z * f + x * r); }
+    if (q) cam.position.sub(ctl.target).applyAxisAngle(YU, q * dt * 1.4).add(ctl.target);
+    if (fly) { const k = Math.min(1, dt * 5), x = fly.x - ctl.target.x, z = fly.z - ctl.target.z; shift(x * k, z * k); if (Math.hypot(x, z) < .05) fly = null; }
+    ctl.update(); const t = ctl.target; shift(clamp(t.x, AREA[0], AREA[1]) - t.x, clamp(t.z, AREA[2], AREA[3]) - t.z); // maydondan chiqib ketmaydi
+  }
+  ov.addEventListener('dblclick', e => { vf.set(e.clientX / V.w * 2 - 1, 1 - e.clientY / V.h * 2, .5).unproject(cam).sub(cam.position); if (vf.y > -.01) return; const k = -cam.position.y / vf.y; fly = { x: clamp(cam.position.x + vf.x * k, AREA[0], AREA[1]), z: clamp(cam.position.z + vf.z * k, AREA[2], AREA[3]) }; V.touched = true; });
   const home = { az: .6, pol: .95, r: 90, t: new X3.Vector3() };
   function frameHome(S) {
     const port = V.w < V.h, n = S.pumps.length, big = S.build.wash || S.build.cafe, x0 = S.build.wash ? -11 : -4, x1 = Math.max(S.build.cafe ? 36 : 24, L.bayX(n - 1) + 4), w = x1 - x0;
@@ -6652,13 +6664,13 @@ vec3 lamps(vec3 n,vec3 rv,float gl){float a=floor((vWP.x-13.)/26.),s=0.;for(int 
     const rn = life.rain; rn.m.visible = wetU.value > .02; if (rn.m.visible) { rn.U.uT.value += run ? dt : 0; rn.U.uC.value.copy(ctl.target); rn.U.uI.value = wetU.value; rn.U.uL.value = mix(1, .3, night); rn.m.geometry.setDrawRange(0, 2 * (V.level ? 1300 : rn.N)); if (run) for (let i = 0; i < 6 * wetU.value; i++) life.fx.spawn(X0 + Math.random() * 58, .04, 26 + Math.random() * 20, 0, .9, 0, .16, .05, .16, [.8, .86, .92], .5, 6); }
     life.fx.end(run);
     const hk = bKey + V.w; if (hk !== hKey) { hKey = hk; frameHome(S); if (!V.touched) place(home.az); }
-    if (demo && !V.touched) { spin += reduced.matches ? 0 : dt * .05; place(home.az + Math.sin(spin) * .5); } else ctl.update();
+    if (demo && !V.touched) { spin += reduced.matches ? 0 : dt * .05; place(home.az + Math.sin(spin) * .5); } else roam(Math.min(dt, .1));
     if (frame++ % (V.level + 1) === 0) gl.shadowMap.needsUpdate = true; if (!V.ready) { if (!wait) compile(V.bloom ? comp.renderTarget1 : null, () => { V.ready = true; }); return; }
     if (V.bloom) { bloom.strength = mix(.07, .24, night); bloom.threshold = mix(4, 1.1, night); comp.render(); } else gl.render(scene, cam); overlay(S, dt); // soya sekin qurilmada har 2-3 kadrda yangilanadi
     // Sekin qurilma: aniqlik va soya pasayadi. dt cho'ziladi, shuning uchun kadrlar soni emas, vaqti o'lchanadi.
     if (dt > 0 && dt < .099) { if (dt > 1 / 38) slow += dt; else slow = Math.max(0, slow - dt * 1.5); if (slow > 2.5 && V.bloom) { slow = 0; if (!wait) compile(null, () => { V.bloom = false; sizeAll(); }); } else if (slow > 2.5 && V.level < 2) { slow = 0; V.level++; if (V.level === 1) { sun.shadow.mapSize.set(1024, 1024); sun.shadow.map?.dispose(); sun.shadow.map = null; } else { for (const m of trees) m.castShadow = false; trees.tuft.visible = false; } sizeAll(); } }
   }
-  return { render, resize, fx, V, gl, scene, cam, ctl, home, place, life };
+  return { render, resize, fx, V, gl, scene, cam, ctl, home, place, life, keys };
 })();
 
 /* ===== Ovoz ===== */
@@ -6856,7 +6868,9 @@ function bindInput() {
   addEventListener('keydown', e => {
     Sound.unlock(); if (Game.demo || Game.modal() || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === ' ' && !e.target.closest?.('button')) { e.preventDefault(); Game.togglePause(); } else if ('0124'.includes(e.key) && e.key.length === 1) ACT.speed(e.key);
+    else if (/^(Key[WASDQE]|Arrow\w+)$/.test(e.code)) { e.preventDefault(); Renderer.keys.add(e.code); }
   });
+  addEventListener('keyup', e => Renderer.keys.delete(e.code)); addEventListener('blur', () => Renderer.keys.clear());
   for (const ev of ['pointerup', 'pointercancel', 'blur']) addEventListener(ev, stopHold);
   $('panel').addEventListener('close', () => { UI.panel = null; stopHold(); });
   let y0 = null; const p = $('panel'); // sarlavhadan pastga surib yopish
